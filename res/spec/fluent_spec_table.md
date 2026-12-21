@@ -9,6 +9,10 @@ Table({
     licensingConfig: {}, // LicensingConfig object
     display: '', // string
     extensible: false, // boolean
+    extensionIgnore: false, // boolean, optional (SDK v4.15.0+) - hides this table from the system wizard's list of tables derived
+        // from its base table. Only meaningful with `extends`; the type doc says it applies only to ServiceNow scoped
+        // applications. Written ONLY as the `extension_ignore` attribute of the bootstrap dictionary XML (not on sys_db_object),
+        // in any scope and without a diagnostic. No default: omitted = not written. Not allowed with `augments`
     liveFeed: false, // boolean
     accessibleFrom: 'package_private', // 'public' | 'package_private' (defaults to 'public' as of SDK 4.8.0; 'package_private' restricts cross-scope read access but hides the table from some platform features such as Business Rules)
     callerAccess: 'none', // 'none' | 'tracking' | 'restricted'
@@ -57,6 +61,11 @@ Table({
         numberOfDigits: 0, // number
     },
     scriptableTable: false, // boolean
+    createAccessControls: false, // boolean, optional - create the table's access controls when the table is created
+    userRole: '', // string | Role | Record<'sys_user_role'>, optional - role wired into those generated access controls; takes
+        // effect only with `createAccessControls: true` (omitted = the application's user_role). A Role() or a role NAME
+        // resolves to the role (in-project or existing). SDK v4.15.0: a 32-hex sys_id string is now kept as that sys_id;
+        // through v4.14.3 every string was looked up by name, so a sys_id did not resolve. Not allowed with `augments`
     sizeClass: 0, // number, optional (SDK v4.11.0+) - size classification of the table, indicating its
         // expected size category. Free-form number; the SDK derives no default and validates no range
     dbObjectId: false, // boolean, optional (SDK v4.13.3+), default: false - when true, writes the table's sys_id to the

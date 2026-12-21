@@ -12,10 +12,11 @@ UiMacro({
     // "Failed to determine ID for "sys_ui_macro" record". There is no name/mediaType coalesce: renaming `name` updates this
     // same record in place, but every <g:...> invocation of the old name must be updated by hand
   name: 'alert_banner', // string, MANDATORY - LOCAL name, WITHOUT the scope prefix. Written to `name` and `sys_name`;
-    // the build derives `scoped_name` (`<scope>_<name>` in a scoped app, empty in global) - never set sys_name/scoped_name.
+    // the build derives `scoped_name` (`<scope>_<name>` in a scoped app, empty in global) - never set sys_name (or $override
+    // scoped_name); see `scopedName` below for the one legacy case.
     // Invoke it as <g:alert_banner /> in global, or with the scope-qualified tag <g:x_myapp_alert_banner /> in scope x_myapp.
     // Build checks: a name that already carries the scope prefix -> warning (TS11, written once, not double-prefixed);
-    // `<scope>_<name>` longer than 100 characters -> ERROR (TS11). In GLOBAL scope the length is NOT checked at all.
+    // `<scope>_<name>` longer than 100 characters -> ERROR (TS11). In GLOBAL scope `name` is NOT length-checked (only an explicit scopedName is).
     // Two macros in the project with the same name AND mediaType -> ERROR (TS213, reported on both). The platform rejects
     // an active macro whose name + mediaType match another active macro ANYWHERE on the instance, in any scope - that only
     // surfaces at install time, so choose a distinctive name
@@ -31,6 +32,12 @@ UiMacro({
     // test="${a && b}", or the platform's parser rejects it at render time (ui-macro-guide). INSIDE a <script> body the
     // opposite holds: entity-escaping (&amp;&amp;, &lt;) passes the build but decodes between the two Jelly passes and fails
     // at render time, so restructure the code instead - see the jelly-guide topic
+  // scopedName: 'approval_summarizer_x_myapp_request', // string, optional (SDK v4.15.0+) - the macro's lookup key (`scoped_name`,
+    // the platform "API Name"). OMIT it normally: the build derives `<scope>_<name>` (empty in global). Set it ONLY to keep an
+    // existing record whose stored scoped_name differs from that derivation (e.g. name 'approval_summarizer_x_myapp_request' with
+    // the same scopedName); `now-sdk transform` emits it in that case. It is written as given (in global scope too); '' is treated
+    // as unset; a value longer than 100 characters is a build ERROR (TS11), in global scope as well. It is the lookup key the
+    // macro's tag resolves against: <g:approval_summarizer_x_myapp_request />
   active: true, // boolean, optional (default true) - false disables the macro without deleting it
   category: 'general', // 'general' | 'catalog' | 'layout' | 'cms' | '' | string, optional (default 'general') - groups
     // macros in the UI Macro list (use 'catalog' for catalog variable / cart macros). A platform choice field: any other

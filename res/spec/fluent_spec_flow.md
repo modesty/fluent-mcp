@@ -11,19 +11,49 @@ Flow(
         $id: Now.ID['my_flow'], // string | Now.ID key, mandatory — unique identifier
         name: '',               // string, mandatory — display name of the flow
         description: '',        // string, optional — purpose description
-        runAs: 'system',        // 'system' | 'user', optional — execution context (default: 'system' since SDK v4.5.0, was 'user' before)
+        runAs: 'system',        // 'system' | 'user', optional — execution context. Omitted, the build writes run_as=user
+            // (CORRECTION: verified on SDK v4.15.0 builds, matching flow-api's documented default 'user'; this spec
+            // said 'system' since SDK v4.5.0). Set runAs explicitly — 'system' bypasses ACLs, 'user' respects them
         runWithRoles: [],       // (string | Role)[], optional — roles to run flow with
         flowPriority: 'LOW',    // 'LOW' | 'MEDIUM' | 'HIGH', optional — execution priority
-        protection: 'read',     // 'read' | '', optional — 'read' makes flow read-protected
+        protectionPolicy: 'read', // 'read' | '', optional — 'read' makes the flow read-protected (sys_policy).
+            // CORRECTION: the key is `protectionPolicy`; `protection` (shown here before) is a TS2353 unknown-property error
+        internalName: '',       // string, optional — snake_case internal_name; derived from `name` if omitted
+        allowHighSecurityRoles: false, // boolean, optional — only valid with runAs 'user' (explicit or omitted); with runAs: 'system' it is a build error
         flowVariables: {},      // Record<string, FlowValueType>, optional — typed flow-level variables accessible throughout the flow body
         stages: {               // Record<string, FlowStage>, optional (SDK v4.7.0+) — named stages for progress tracking (`sys_hub_flow_stage`)
             // <key>: FlowStage({ label, value, duration?, alwaysShow?, states? }) — value must match the property key; activate in body via wfa.stage(params.stages.<key>)
         },
+        // ── PUBLISH STATE — TRANSFORM-GENERATED (SDK v4.15.0+). NEVER hand-write these on a flow you author. ──
+        // `transform` of a PUBLISHED flow emits them so a rebuild reproduces the published state:
+        //   status?: 'draft' | 'published'  (SDK v4.15.0+; also on Subflow() and Action())
+        //   masterSnapshot?: string          (snapshot sys_id; declared before 4.15.0, see the REBUILD CHANGE below)
+        //   active?: boolean                 (SDK v4.15.0+; Flow() ONLY — TS2353 on Subflow()/Action())
+        // Build-verified result on sys_hub_flow:
+        //   no masterSnapshot (any flow written from scratch)  → active=false, status=draft; `status`/`active` are IGNORED
+        //     (`now-sdk install` still activates flows unless --skip-flow-activation)
+        //   masterSnapshot + status: 'published'               → active=true, status=published
+        //   masterSnapshot, status omitted or 'draft'          → active=true, status=draft
+        //   masterSnapshot + active: false                     → active=false (overrides the snapshot default)
+        //   With a masterSnapshot the build also regenerates the snapshot record (sys_id = masterSnapshot) from the
+        //   CURRENT source, written active=true / status=published, and sets master_snapshot/latest_snapshot to it.
+        // EDITING A TRANSFORMED PUBLISHED FLOW: remove `status` (or set 'draft') in the same edit — the build does not
+        //   detect the change, so leaving 'published' ships a stale published snapshot. Keep `masterSnapshot` exactly
+        //   as emitted (never edit, copy to another flow, or invent one) and leave transform's Record() blocks (backing
+        //   trigger record, snapshot copies) alone. Re-publish in Flow Designer, then transform again.
+        // ⚠️ REBUILD CHANGE (SDK v4.15.0, not in the release notes): transform already wrote `masterSnapshot` before
+        //   4.15.0, and those builds left the flow active=false/draft. The same source now builds active=true (status
+        //   draft) with an active, published snapshot. Set `active: false` to keep such a flow inactive in the XML
+        //   (what matters with --skip-flow-activation; install's activation step otherwise runs on every flow as before).
     },
     // 2. Trigger instance — created via wfa.trigger()
     wfa.trigger(
         trigger.record.created,              // TriggerDefinition — the built-in trigger type (see below)
-        { $id: Now.ID['my_trigger'] },       // { $id: string }, mandatory — unique id for this trigger instance
+        { $id: Now.ID['my_trigger'] },       // { $id, annotation?: string, remoteTriggerId?: string } — $id mandatory.
+            // remoteTriggerId (SDK v4.15.0+) is TRANSFORM-GENERATED for record and catalog triggers: the sys_id of the
+            // backing platform trigger record (e.g. sys_flow_record_trigger), which transform carries as a separate
+            // Record(). The build writes it verbatim to sys_hub_flow.remote_trigger_id and creates no backing record,
+            // so a hand-written value is a dead link — leave it unset when authoring, never edit it after transform
         { table: 'incident', condition: '' } // TriggerInputTypes — inputs required by the trigger
     ),
     // 3. Flow body — callback receiving params.trigger (trigger outputs) and params.flowVariables
@@ -59,7 +89,9 @@ trigger.application.serviceCatalog // fires when a catalog item request item is 
 // Shape for record triggers:
 const _recordTriggerInputs = {
     table: '',          // string (TableName), mandatory — the table to watch
-    condition: '',      // string, optional — encoded query condition to filter which records fire the trigger
+    condition: '',      // string, optional — encoded query condition to filter which records fire the trigger.
+        // (SDK v4.15.0+) an omitted or '' condition on a record trigger is written as '^EQ' (as Flow Designer stores
+        // it); earlier builds wrote ''. Omit it or pass '' for "every record" — no need to write '^EQ' yourself
     run_flow_in: 'background', // 'any' | 'background' | 'foreground', optional
 }
 
@@ -84,7 +116,7 @@ const _runOnceTriggerInputs = {
 // Record operations
 wfa.action(action.core.createRecord,  { $id: Now.ID['step'] }, { table_name: '', values: {} })
 wfa.action(action.core.updateRecord,  { $id: Now.ID['step'] }, { table_name: '', record: dataPill, values: {} })
-wfa.action(action.core.deleteRecord,  { $id: Now.ID['step'] }, { table_name: '', record: dataPill })
+wfa.action(action.core.deleteRecord,  { $id: Now.ID['step'] }, { record: dataPill }) // CORRECTION: `record` is its only input; a `table_name` (shown here before) is a TS2769 error
 wfa.action(action.core.lookUpRecord,  { $id: Now.ID['step'] }, { table: '', conditions: '' })
 wfa.action(action.core.lookUpRecords, { $id: Now.ID['step'] }, { table: '', conditions: '' })
 
@@ -103,6 +135,13 @@ wfa.action(action.core.log,        { $id: Now.ID['step'] }, { log_level: 'info',
 wfa.action(action.core.getCatalogVariables,      { $id: Now.ID['step'] }, { requested_item: dataPill, template_catalog_item: '' })
 wfa.action(action.core.createCatalogTask,        { $id: Now.ID['step'] }, { ah_requested_item: dataPill })
 wfa.action(action.core.submitCatalogItemRequest, { $id: Now.ID['step'] }, { catalog_item: '' })
+// catalog_variables (optional, getCatalogVariables and createCatalogTask): the subset of template variables to copy —
+// omit it to copy ALL. Pass template_catalog_item as `${catalogItem}` and list catalogItem.variables.<name> references.
+// (SDK v4.15.0+) a variable of a variable set attached BY SYS_ID (OOB / other scope — those never appear on
+// catalogItem.variables) is listed as an INLINE string literal '<sys_id>' or '<sys_id>:item_option_new' (written
+// lowercased as '<sys_id>:item_option_new'). An unknown name, or a non-literal entry such as a const holding the
+// sys_id, is a build WARNING and is skipped; a list in which NO entry resolves is a build ERROR (TS209).
+//   catalog_variables: [catalogItem.variables.monitor_size, '<item_option_new sys_id>'],
 
 // ─── SUBFLOW INVOCATION (wfa.subflow) — SDK 4.5.0+ ───
 // Invoke a defined Subflow from inside a Flow. As of SDK 4.6.0, also callable from inside another Subflow (subflow-of-subflow).
@@ -137,8 +176,11 @@ wfa.flowLogic.else(
 wfa.flowLogic.forEach(
     dataPill,                      // array data pill to iterate over
     { $id: Now.ID['loop_id'] },
-    () => { /* loop body actions */ }
+    (item) => { /* loop body actions; reference the current element as wfa.dataPill(item, 'reference') / item.<field> */ }
 )
+// (SDK v4.15.0 build fixes — no authoring change) a wfa.subflow() call inside the loop body now receives the loop item
+// ({{<loop uuid>.item}}) instead of an unresolved {{forEach.item}} placeholder (any placeholder still left is now a
+// build error), and an item over a lookUpRecords `Records` output is typed as a reference to the lookup table.
 wfa.flowLogic.waitForADuration({
     $id: Now.ID['wait_id'],
     durationType: 'explicit_duration',

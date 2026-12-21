@@ -25,7 +25,8 @@ SPHeaderFooter({
 
   // Wiring
   controllerAs: 'c',          // string, optional — Angular controller alias (default 'c')
-  dataTable: 'sp_instance',   // TableName, optional — default 'sp_instance'
+  dataTable: 'sp_instance',   // TableName, optional — default 'sp_instance'; since SDK v4.15.0 it is also the table the
+                              //   widget's SPPage instances are written to (only 'sp_instance' / 'sp_instance_link' are supported)
   angularProviders: [],       // (string | Record<'sp_angular_provider'> | SPAngularProvider)[]
   dependencies: [],           // (string | SPWidgetDependency | Record<'sp_dependency'>)[]
   templates: [],              // SPTemplate[] — additional Angular templates (sp_ng_template): [{ $id, id, htmlTemplate }]
@@ -34,7 +35,11 @@ SPHeaderFooter({
                               //   Field names from dataTable exposed to the widget. Typed against that table's
                               //   schema plus system columns; unmodeled names still compile as plain strings.
                               //   Maps to sp_widget.field_list and drives the designer's field picker.
-  optionSchema: [],           // WidgetOption[] — option schema definition
+  optionSchema: [],           // WidgetOption[] | string (string: SDK v4.15.0+) — option schema definition (same shape as SPWidget)
+                              //   REBUILD CHANGE (SDK v4.15.0): keys are written as authored except defaultValue -> default_value
+                              //   and displayValueList -> display_value_list; displayValue is no longer rewritten to display_value.
+                              //   A string is written exactly as given (not valid JSON -> build warning); keep a string that
+                              //   `now-sdk transform` produced, and use the typed array for new headers/footers.
   demoData: {},               // JsonSerializable — demo data for the widget
   docs: '',                   // string | Record<'sp_documentation'>
   roles: [],                  // (string | Role | Record<'sys_user_role'>)[] — roles allowed to view

@@ -20,10 +20,12 @@ atf.catalog.setCatalogItemQuantity({
     quantity: '' // number | string
 }): void;
 
-// Order and close the currently opened catalog item after a call to atf.catalog.openCatalogItem, no other API calls are allowed after this
+// Order and close the currently opened catalog item after a call to atf.catalog.openCatalogItem; no other steps on that catalog item are allowed after this
 atf.catalog.orderCatalogItem({
     $id: Now.ID['order_catalog_item_step'], // string | guid, mandatory
-    assert: '', // 'form_submitted_to_server' | 'form_submission_cancelled_in_browser'
+    assert: '', // 'form_submitted_to_server' | 'form_submission_cancelled_in_browser' (two Ls here; atf.form uses 'canceled')
+        // 'form_submission_cancelled_in_browser' proves only that the order was BLOCKED (the item stays open), not which
+        // message showed: to assert it, follow directly with an atf.uiTestScript.runTest step that does not navigate.
 }): {
     request_id: '', // sys_id (snake_case OUTPUT)
     cart: ''

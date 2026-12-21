@@ -1,9 +1,8 @@
-import { CommandArgument, CommandResult, CommandResultFactory } from '../../utils/types.js';
-import { AUTH_ARGUMENT, SessionAwareCLICommand } from './sessionAwareCommand.js';
-import { cliOption } from './cliArgv.js';
-import { CLI_OUTPUT_FORMATS, POSITIVE_INTEGER_DOMAIN, SELECT_PATH_DOMAIN, SYS_ID_DOMAIN } from './argValidation.js';
+import { CommandArgument, CommandResult } from '../../utils/types.js';
+import { AUTH_ARGUMENT, SessionAwareCLICommand, machineOutputOptions } from './sessionAwareCommand.js';
+import { OUTPUT_ARGUMENT, POSITIVE_INTEGER_DOMAIN, SYS_ID_DOMAIN, selectArgument } from './argValidation.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
-import { runnerTimeoutForWaitMs } from './responseTimeout.js';
+import { POLL_TIMEOUT_ARGUMENT, pollingRunnerTimeout } from './responseTimeout.js';
 
 /** The `target`/`action` choices — a caller-supplied token never reaches argv unvalidated. */
 const TEST_TARGETS = ['testsuite', 'test'] as const;
@@ -230,27 +229,14 @@ export class CicdTestCommand extends SessionAwareCLICommand {
       description: 'Wait for completion, polling progress (CLI default true). Set false to return immediately with the progress id, then follow up with action="watch". Only with action="run" or action="watch".',
     },
     {
-      name: 'pollTimeout',
-      type: 'number',
-      required: false,
-      domain: POSITIVE_INTEGER_DOMAIN,
-      description: 'Milliseconds to poll for completion before giving up. CLI default 900000 (15 minutes). Only with action="run" or action="watch". Raising it also extends this tool\'s own process timeout.',
+      ...POLL_TIMEOUT_ARGUMENT,
+      description: `${POLL_TIMEOUT_ARGUMENT.description} Only with action="run" or action="watch".`,
     },
     AUTH_ARGUMENT,
-    {
-      name: 'output',
-      type: 'string',
-      required: false,
-      domain: { kind: 'choices', values: CLI_OUTPUT_FORMATS },
-      description: `Output format: ${CLI_OUTPUT_FORMATS.map((f) => `"${f}"`).join(' or ')}. Defaults to "json" (machine-readable envelope).`,
-    },
-    {
-      name: 'select',
-      type: 'string',
-      required: false,
-      domain: SELECT_PATH_DOMAIN,
-      description: 'Dot/bracket path to extract from the JSON envelope `{ ok, result, progress?, interpretedResult? }` (e.g. "interpretedResult.summary.testStatus" or "progress.status"). interpretedResult and progress are top-level keys, not under result; a waiting watch (SDK v4.14.0+) reports its outcome under progress and interpretedResult with an empty result. An unresolved path yields null. Applied by this tool to a successful (ok: true) envelope only; on a failure the full envelope is returned so the error stays visible (the CLI\'s own --select would print only null).',
-    },
+    OUTPUT_ARGUMENT,
+    selectArgument(
+      'Dot/bracket path to extract from the JSON envelope `{ ok, result, progress?, interpretedResult? }` (e.g. "interpretedResult.summary.testStatus" or "progress.status"). interpretedResult and progress are top-level keys, not under result; a waiting watch (SDK v4.14.0+) reports its outcome under progress and interpretedResult with an empty result. An unresolved path yields null.'
+    ),
     DEBUG_ARGUMENT,
   ];
 
@@ -293,24 +279,16 @@ export class CicdTestCommand extends SessionAwareCLICommand {
   }
 
   protected resolveTimeoutMs(args: Record<string, unknown>): number {
-    // With wait: false the SDK returns after dispatch / a single snapshot and ignores pollTimeout.
-    return args.wait === false ? this.timeoutMs : runnerTimeoutForWaitMs(this.timeoutMs, args.pollTimeout);
+    return pollingRunnerTimeout(this.timeoutMs, args);
   }
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    try {
-      this.validateArgs(args);
-    } catch (error) {
-      return CommandResultFactory.fromError(error);
-    }
-
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     const target = args.target as TestTarget;
     const action = args.action as TestAction;
 
-    return this.executeSdkCommand(
-      ['cicd', target, action],
-      args,
-      {
+    return this.executeSdkCommand(args, {
+      subcommand: ['cicd', target, action],
+      flags: {
         testSuiteSysId: '--test-suite-sys-id',
         testSuiteName: '--test-suite-name',
         testSysId: '--test-sys-id',
@@ -330,14 +308,8 @@ export class CicdTestCommand extends SessionAwareCLICommand {
         pollTimeout: '--poll-timeout',
         auth: '--auth',
       },
-      [],
-      signal,
-      {
-        fixedFlags: [cliOption('--output', typeof args.output === 'string' ? args.output : 'json')],
-        requireAuth: true,
-        envelope: { select: args.select, raw: args.output === 'raw' },
-        validated: true,
-      }
-    );
+      ...machineOutputOptions(args),
+      requireAuth: true,
+    }, signal);
   }
 }

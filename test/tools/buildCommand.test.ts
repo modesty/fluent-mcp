@@ -7,47 +7,22 @@
 import { beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertCalledWith } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
-
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
 
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', configFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionFixture({ workingDirectory: WORKING_DIR }).mockOptions);
 
 const { BuildCommand } = await import('../../src/tools/commands/buildCommand.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
-
 describe('BuildCommand', () => {
-  let mockProcessor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let mockProcessor: MockProcessor;
 
   beforeEach(() => {
-    mockProcessor = {
-      process: mock.fn<ProcessFn>(async () => ({ success: true, output: 'Build completed successfully', exitCode: 0 })),
-    };
-  });
-
-  it('declares an optional boolean sourceMap argument', () => {
-    const command = new BuildCommand(mockProcessor);
-    const sourceMap = command.arguments.find((arg) => arg.name === 'sourceMap');
-    assert.equal(sourceMap?.type, 'boolean');
-    assert.equal(sourceMap?.required, false);
+    mockProcessor = processorFixture({ success: true, output: 'Build completed successfully', exitCode: 0 });
   });
 
   for (const [label, args, argv] of [

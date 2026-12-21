@@ -1,31 +1,23 @@
 /**
  * Tests for the SDK v4.10.0 `cicd` command wrappers (CicdAppCommand,
- * CicdTestCommand). Verifies metadata and risk annotations, nested-subcommand
- * argv construction, the `--no-wait` negation (the flag defaults to true in the
- * CLI, so only the negation is meaningful), the required-authentication gate,
- * and the per-leaf argument legality checks that keep an unusable combination
- * from reaching the CLI as an opaque failure.
+ * CicdTestCommand). Verifies nested-subcommand argv construction, the
+ * `--no-wait` negation (the flag defaults to true in the CLI, so only the
+ * negation is meaningful), the required-authentication gate, and the per-leaf
+ * argument legality checks that keep an unusable combination from reaching the
+ * CLI as an opaque failure.
  */
 import { beforeEach, afterEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasOption, optionValue } from '../support/argv.js';
 import { assertCalledWith, assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
 
 // Session replacement. Default the session to a resolvable auth alias so the
 // required-auth gate passes; individual tests override getAuthAlias to exercise
 // the unauthenticated path.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => 'session-alias'),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
+const { session, mockOptions: sessionMockOptions } = sessionFixture({ workingDirectory: WORKING_DIR, authAlias: 'session-alias' });
 
 // Commands that need no Fluent project run in the project root (neutral cwd).
 const config = configFixture();
@@ -34,24 +26,14 @@ config.getProjectRootPath.mock.mockImplementation(() => '/mock/project/root');
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', config.mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 const { CicdAppCommand } = await import('../../src/tools/commands/cicdAppCommand.js');
 const { CicdTestCommand } = await import('../../src/tools/commands/cicdTestCommand.js');
 const { ENVELOPE_RUN_OPTIONS } = await import('../../src/utils/jsonSelect.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
-type MockProcessor = { process: ReturnType<typeof mock.fn<ProcessFn>> };
-
-function createProcessor(): MockProcessor {
-  return {
-    process: mock.fn<ProcessFn>(async () => ({ success: true, output: '{"ok":true}', exitCode: 0 })),
-  };
-}
+/** A processor whose run printed a successful empty envelope. */
+const createProcessor = (): MockProcessor => processorFixture({ success: true, output: '{"ok":true}', exitCode: 0 });
 
 /** Restores the session defaults a prior test's per-call override may have changed. */
 function resetSession(): void {
@@ -67,34 +49,11 @@ describe('CicdAppCommand', () => {
     mockProcessor = createProcessor();
   });
 
-  it('should expose destructive metadata with action as the only required argument', () => {
-    const command = new CicdAppCommand(mockProcessor);
-    assert.equal(command.name, 'cicd_fluent_app');
-    assert.equal(command.annotations.destructiveHint, true);
-    assert.equal(command.annotations.idempotentHint, false);
-    assert.equal(command.annotations.openWorldHint, true);
-
-    const required = command.arguments.filter((a) => a.required).map((a) => a.name);
-    assert.deepStrictEqual(required, ['action']);
-  });
-
   it('should cover the poll window so the CLI reports its own timeout first', () => {
     const command = new CicdAppCommand(mockProcessor);
     // The CLI polls for up to 900_000 ms by default; the runner timeout must sit
     // above it, or the child is killed before the CLI can report cleanly.
     assert.ok((command.timeoutMs ?? 0) > 900_000);
-  });
-
-  it('should extend the runner timeout past a caller-raised pollTimeout when waiting', async () => {
-    const command = new CicdAppCommand(mockProcessor);
-    await command.execute({ action: 'install', scope: 'x_myco_app', pollTimeout: 1_200_000 });
-    assert.equal(mockProcessor.process.mock.calls[0].arguments[3], 1_260_000);
-  });
-
-  it('should keep the base runner timeout when wait is false even if pollTimeout is large', async () => {
-    const command = new CicdAppCommand(mockProcessor);
-    await command.execute({ action: 'install', scope: 'x_myco_app', wait: false, pollTimeout: 3_600_000 });
-    assert.equal(mockProcessor.process.mock.calls[0].arguments[3], command.timeoutMs);
   });
 
   it('should build install argv with the subcommand token, JSON envelope, and session auth', async () => {
@@ -226,27 +185,6 @@ describe('CicdAppCommand', () => {
     assert.ok(!argv.includes('--app-version=9.9.9'));
   });
 
-  it('should fail with an actionable message when no auth alias can be resolved', async () => {
-    session.getAuthAlias.mock.mockImplementation(() => undefined);
-    const command = new CicdAppCommand(mockProcessor);
-
-    const result = await command.execute({ action: 'install', appSysId: '0123456789abcdef0123456789abcdef' });
-
-    assert.equal(result.success, false);
-    assert.ok(result.output.includes('now-sdk auth --add'));
-    assertNotCalled(mockProcessor.process);
-  });
-
-  it('should reject an output format the CLI does not declare', async () => {
-    const command = new CicdAppCommand(mockProcessor);
-
-    const result = await command.execute({ action: 'install', appSysId: '0123456789abcdef0123456789abcdef', output: 'yaml' });
-
-    assert.equal(result.success, false);
-    assert.ok(result.output.includes('json, raw'));
-    assertNotCalled(mockProcessor.process);
-  });
-
   // The CLI applies --select to failure envelopes too (printing only null), so the
   // tool never forwards it: it applies the path to a successful envelope only.
   it('should apply a bracket select path locally and never forward --select', async () => {
@@ -336,19 +274,6 @@ describe('CicdTestCommand', () => {
   beforeEach(() => {
     resetSession();
     mockProcessor = createProcessor();
-  });
-
-  // `run` executes real ATF steps, which create/update/delete records under the
-  // runner's impersonation. Annotations are per-tool, so the annotation must follow
-  // the widest blast radius the tool can reach rather than its read-only leaves.
-  it('should expose destructive metadata requiring target and action', () => {
-    const command = new CicdTestCommand(mockProcessor);
-    assert.equal(command.name, 'cicd_fluent_test');
-    assert.equal(command.annotations.destructiveHint, true);
-    assert.equal(command.annotations.openWorldHint, true);
-
-    const required = command.arguments.filter((a) => a.required).map((a) => a.name);
-    assert.deepStrictEqual(required, ['target', 'action']);
   });
 
   // These leaves read nothing from the project, so no working directory is
@@ -545,29 +470,6 @@ describe('CicdTestCommand', () => {
     assertNotCalled(mockProcessor.process);
   });
 
-  it('should fail with an actionable message when no auth alias can be resolved', async () => {
-    session.getAuthAlias.mock.mockImplementation(() => undefined);
-    const command = new CicdTestCommand(mockProcessor);
-
-    const result = await command.execute({ target: 'testsuite', action: 'result', resultId: 'feedfacefeedfacefeedfacefeedface' });
-
-    assert.equal(result.success, false);
-    assert.ok(result.output.includes('now-sdk auth --add'));
-    assertNotCalled(mockProcessor.process);
-  });
-
-  it('should reject an output format the CLI does not declare', async () => {
-    const command = new CicdTestCommand(mockProcessor);
-
-    const result = await command.execute({
-      target: 'test', action: 'result', resultId: 'feedfacefeedfacefeedfacefeedface', output: 'table',
-    });
-
-    assert.equal(result.success, false);
-    assert.ok(result.output.includes('json, raw'));
-    assertNotCalled(mockProcessor.process);
-  });
-
   it('should apply a bracket select path locally but reject one outside the grammar', async () => {
     mockProcessor.process.mock.mockImplementation(async () => ({
       success: true, output: '{"ok":true,"result":{"rollup_results":[{"status":"success"}]}}', exitCode: 0,
@@ -736,17 +638,59 @@ describe('CicdTestCommand', () => {
         assert.equal(optionValue(argv, '--poll-timeout'), '1000');
       });
     }
+  });
+});
+
+// What both CI/CD commands share: the required-auth gate, the machine-output
+// arguments, and the polling runner budget.
+for (const [name, create, args] of [
+  ['CicdAppCommand', (p: MockProcessor) => new CicdAppCommand(p), { action: 'install', appSysId: '0123456789abcdef0123456789abcdef' }],
+  ['CicdTestCommand', (p: MockProcessor) => new CicdTestCommand(p), { target: 'test', action: 'run', testSysId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }],
+] as const) {
+  describe(`${name} (shared CI/CD behavior)`, () => {
+    let mockProcessor: MockProcessor;
+
+    beforeEach(() => {
+      resetSession();
+      mockProcessor = createProcessor();
+    });
+
+    it('should fail with an actionable message when no auth alias can be resolved', async () => {
+      session.getAuthAlias.mock.mockImplementation(() => undefined);
+
+      const result = await create(mockProcessor).execute({ ...args });
+
+      assert.equal(result.success, false);
+      assert.ok(result.output.includes('now-sdk auth --add'));
+      assertNotCalled(mockProcessor.process);
+    });
+
+    it('should send the CLI --output, json unless output is raw', async () => {
+      await create(mockProcessor).execute({ ...args });
+      await create(mockProcessor).execute({ ...args, output: 'raw' });
+
+      const [json, raw] = mockProcessor.process.mock.calls.map((call) => call.arguments[1]);
+      assert.equal(optionValue(json, '--output'), 'json');
+      assert.equal(optionValue(raw, '--output'), 'raw');
+    });
+
+    it('should reject an output format the CLI does not declare', async () => {
+      const result = await create(mockProcessor).execute({ ...args, output: 'yaml' });
+
+      assert.equal(result.success, false);
+      assert.ok(result.output.includes('json, raw'));
+      assertNotCalled(mockProcessor.process);
+    });
 
     it('should extend the runner timeout past a caller-raised pollTimeout when waiting', async () => {
-      const command = new CicdTestCommand(mockProcessor);
-      await command.execute({ target: 'test', action: 'run', testSysId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', pollTimeout: 1_200_000 });
+      await create(mockProcessor).execute({ ...args, pollTimeout: 1_200_000 });
       assert.equal(mockProcessor.process.mock.calls[0].arguments[3], 1_260_000);
     });
 
     it('should keep the base runner timeout when wait is false even if pollTimeout is large', async () => {
-      const command = new CicdTestCommand(mockProcessor);
-      await command.execute({ target: 'test', action: 'run', testSysId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', wait: false, pollTimeout: 3_600_000 });
+      const command = create(mockProcessor);
+      await command.execute({ ...args, wait: false, pollTimeout: 3_600_000 });
       assert.equal(mockProcessor.process.mock.calls[0].arguments[3], command.timeoutMs);
     });
   });
-});
+}

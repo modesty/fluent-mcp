@@ -92,7 +92,10 @@ StateModel({
   // ── Inherited cross-cutting properties (accepted by the type; absent from the API doc's table) ──
   protectionPolicy: 'read', // 'read' | 'protected', optional - post-install edit/view access for other developers
   $override: { sys_domain: 'global' }, // Record<string, string | boolean | number>, optional - set unmodeled/sys_* columns by DB column name
-  // NOTE: StateModel does NOT accept `$meta` (no installMethod, no useEsLatest) — the type has no Now.Internal.Meta.
+  $meta: { installMethod: 'once' }, // optional (SDK v4.15.0+; through v4.14.3 `$meta` was rejected) - { installMethod?: 'first install'
+    // | 'demo' | 'once' }. Moves the model AND all of its states, transitions and conditions to unload/ ('first install'),
+    // unload.demo/ ('demo') or apply_once/ ('once'); omit for update/. The type (Now.Internal.Meta) also accepts `useEsLatest`,
+    // but the API doc lists only installMethod and the build ignores it here (no sys_es_latest_script is written)
 })
 ```
 

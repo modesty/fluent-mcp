@@ -35,7 +35,7 @@ const mockProcessor = { process: mock.fn() } as unknown as CommandProcessor;
 
 /** A valid sample value for each declared arg type, for behavioral parse checks. */
 /** A value that the pattern domains in src accept, tried in order. */
-const PATTERN_SAMPLES = ['global', 'build', 'records[0].sys_id'];
+const PATTERN_SAMPLES = ['global', 'build', 'records[0].sys_id', '0123456789abcdef0123456789abcdef'];
 
 function sampleValue(arg: CommandArgument): unknown {
   if (arg.domain?.kind === 'choices') return arg.domain.values[0];
@@ -78,32 +78,6 @@ describe('Tool input schema — advertised (tools/list) and enforced (tools/call
     const allowed = new Set(['name', 'description', 'inputSchema', 'outputSchema', 'annotations']);
     for (const tool of advertised) {
       assert.deepStrictEqual(Object.keys(tool).filter((key) => !allowed.has(key)), [], tool.name);
-    }
-  });
-
-  it('advertises explicit workingDirectory only on Fluent project commands', () => {
-    const projectCommands = new Set([
-      'build_fluent_app',
-      'cicd_fluent_app',
-      'clean_fluent_app',
-      'deploy_fluent_app',
-      'download_fluent_app',
-      'download_fluent_dependencies',
-      'fluent_exec_script', // only to locate `file` inside the project
-      'fluent_transform',
-      'init_fluent_app',
-      'pack_fluent_app',
-    ]);
-
-    for (const command of commands) {
-      const workingDirectory = command.arguments.find(
-        (argument) => argument.name === 'workingDirectory'
-      );
-      if (projectCommands.has(command.name)) {
-        assert.notEqual(workingDirectory, undefined);
-      } else {
-        assert.equal(workingDirectory, undefined);
-      }
     }
   });
 

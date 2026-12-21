@@ -17,9 +17,7 @@ export class PackCommand extends SessionAwareCLICommand {
     DEBUG_ARGUMENT
   ];
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    return this.executeSdkCommand('pack', args, {
-      source: '--source',
-    }, [], signal);
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+    return this.executeSdkCommand(args, { subcommand: 'pack', flags: { source: '--source' } }, signal);
   }
 }

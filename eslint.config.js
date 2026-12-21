@@ -19,6 +19,7 @@ const nodeGlobals = {
   AbortController: 'readonly',
   AbortSignal: 'readonly',
   URL: 'readonly',
+  performance: 'readonly',
   global: 'readonly',
 };
 
@@ -34,7 +35,6 @@ export default [
       parserOptions: {
         ecmaVersion: 2022,
         sourceType: 'module',
-        project: './tsconfig.json',
       },
       globals: nodeGlobals,
     },
@@ -58,7 +58,8 @@ export default [
     },
   },
   
-  // Apply basic JS rules to JavaScript files
+  // Apply basic JS rules to JavaScript files. The linted ones are the CLI
+  // scripts in scripts/, which report on stdout, so console.log is allowed.
   {
     files: ['**/*.js', '**/*.mjs', '**/*.cjs'],
     languageOptions: {
@@ -67,7 +68,7 @@ export default [
       globals: nodeGlobals,
     },
     rules: {
-      'no-console': ['warn', { allow: ['warn', 'error'] }],
+      'no-console': 'off',
       'indent': ['error', 2, { SwitchCase: 1 }],
       'quotes': ['error', 'single', { avoidEscape: true }],
     },

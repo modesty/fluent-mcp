@@ -1,8 +1,7 @@
 import { serveStdio, StdioServerHandle } from '@modelcontextprotocol/server/stdio';
 import { McpServer, Transport } from '@modelcontextprotocol/server';
 import { getConfig, findMissingResourcePaths } from '../config.js';
-import { CommandResultFactory } from '../utils/types.js';
-import logger from '../utils/logger.js';
+import logger, { sdkLogger } from '../utils/logger.js';
 import { ToolsManager } from '../tools/toolsManager.js';
 import { ResourceManager } from '../res/resourceManager.js';
 import { ResourceCatalog } from '../res/resourceCatalog.js';
@@ -119,6 +118,9 @@ export class FluentMcpServer {
         },
         instructions: SERVER_INSTRUCTIONS,
         cacheHints: CACHE_HINTS,
+        // The SDK's own diagnostics (tool-name and schema warnings) go to the
+        // structured stderr log, never to console (console.debug is stdout).
+        logger: sdkLogger,
       }
     );
 
@@ -177,14 +179,14 @@ export class FluentMcpServer {
       this.handle = serveStdio(() => this.buildServer(), {
         legacy: 'serve',
         onerror: (error) => {
-          logger.error('MCP stdio transport error', CommandResultFactory.normalizeError(error));
+          logger.error('MCP stdio transport error', error);
         },
         ...(transport && { transport }),
       });
 
       logger.info('MCP server initialized and connected via stdio');
     } catch (error) {
-      logger.error('Failed to start MCP server', CommandResultFactory.normalizeError(error));
+      logger.error('Failed to start MCP server', error);
       throw error;
     }
   }
@@ -208,7 +210,7 @@ export class FluentMcpServer {
       await handle.close();
       logger.info('MCP server stopped');
     } catch (error) {
-      logger.error('Error stopping MCP server', CommandResultFactory.normalizeError(error));
+      logger.error('Error stopping MCP server', error);
       throw error;
     }
   }

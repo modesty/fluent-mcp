@@ -517,6 +517,14 @@ PlaybookDefinition(
 // Use `type X = BaseActivityConfig & { ... }` instead. The Decision and GoBack overloads use this config, so
 // they also accept variant / variantOverrides / actionOverrides.
 
+// ─── SDK v4.15.0: TYPE-METADATA-ONLY CHANGE (no release note, no authoring change) ───
+// HtmlColumn() now brands its result with columnType 'html'. The OOB activity types declare their `description` /
+// `pending_description` experience properties as HtmlColumn({ ..., columnType: 'string' }), so in the 4.15.0 .d.ts
+// (and in editor hovers) those properties read `Typed<string, never>` across every built-in activity definition.
+// That `never` is the CONFLICTING-METADATA intersection, NOT "cannot be set": they still accept a string (a
+// boolean/number is still a type error) and the build writes them to the same sys_variable_value rows as before.
+// The playbook build plugin is unchanged from 4.14.3 (only its bundled package path differs) and the playbook docs did not change.
+
 // ─── VERSION MARKERS ───
 // The playbook .d.ts files carry NO @since JSDoc tags (none in 4.11.2 or 4.13.x), so a feature's SDK version
 // cannot be read from the types. The only version markers are Process Automation Designer (sn_pa_designer)

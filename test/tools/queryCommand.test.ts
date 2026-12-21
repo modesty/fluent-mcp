@@ -1,7 +1,7 @@
 /**
  * Tests for the SDK v4.8.0 `query` command wrapper (QueryCommand).
- * Verifies metadata, argv construction (positional table + literal encoded
- * query + JSON envelope default), the `--no-exclude-reference-link` negation, the
+ * Verifies argv construction (positional table + literal encoded query + JSON
+ * envelope default), the `--no-exclude-reference-link` negation, the
  * required-authentication gate, the table-name domain, and encoded-query
  * operators passing through as one literal argv entry.
  */
@@ -9,8 +9,8 @@ import { beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasOption, optionValue } from '../support/argv.js';
 import { assertCalledWith, assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
+import { assertFailed } from '../support/results.js';
 
 // The session still has a project directory: query must not use it.
 const WORKING_DIR = tempProjectDir('working-dir');
@@ -19,30 +19,17 @@ const PACKAGE_ROOT = '/mock/package/root';
 // Session replacement. Default the session to a resolvable auth alias so the
 // required-auth gate passes; individual tests override getAuthAlias to exercise
 // the unauthenticated path.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => 'session-alias'),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
+const { session, mockOptions: sessionMockOptions } = sessionFixture({ workingDirectory: WORKING_DIR, authAlias: 'session-alias' });
 
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 const config = configFixture();
 config.getProjectRootPath.mock.mockImplementation(() => PACKAGE_ROOT);
 mock.module('../../src/config.js', config.mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 const { QueryCommand } = await import('../../src/tools/commands/queryCommand.js');
 const { ENVELOPE_RUN_OPTIONS } = await import('../../src/utils/jsonSelect.js');
-
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
 
 /** Asserts every expected token appears in argv (order-insensitive). */
 function assertContainsAll(actual: readonly string[], expected: readonly string[]): void {
@@ -52,7 +39,7 @@ function assertContainsAll(actual: readonly string[], expected: readonly string[
 }
 
 describe('QueryCommand', () => {
-  let mockProcessor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let mockProcessor: MockProcessor;
 
   /** argv handed to the processor on its n-th call. */
   const argvOf = (call = 0): string[] => mockProcessor.process.mock.calls[call].arguments[1];
@@ -62,19 +49,11 @@ describe('QueryCommand', () => {
     // per-call override cannot leak.
     session.getAuthAlias.mock.mockImplementation(() => 'session-alias');
     session.getWorkingDirectory.mock.mockImplementation(() => WORKING_DIR);
-    mockProcessor = {
-      process: mock.fn<ProcessFn>(async () => ({ success: true, output: '{"records":[]}', exitCode: 0 })),
-    };
+    mockProcessor = processorFixture({ success: true, output: '{"records":[]}', exitCode: 0 });
   });
 
-  it('should expose read-only metadata with required table and query', () => {
-    const command = new QueryCommand(mockProcessor);
-    assert.equal(command.name, 'query_fluent_records');
-    assert.equal(command.annotations.readOnlyHint, true);
-    assert.equal(command.timeoutMs, 60_000);
-
-    const required = command.arguments.filter((a) => a.required).map((a) => a.name);
-    assert.deepStrictEqual(required, ['table', 'query']);
+  it('should give the runner a 60 s budget', () => {
+    assert.equal(new QueryCommand(mockProcessor).timeoutMs, 60_000);
   });
 
   it('should build argv with positional table, literal query, JSON envelope, and session auth', async () => {
@@ -202,8 +181,8 @@ describe('QueryCommand', () => {
 
   it('should reject encoded queries containing control characters', async () => {
     const command = new QueryCommand(mockProcessor);
-    await assert.rejects(
-      command.execute({ table: 'incident', query: 'active=true\nmalicious' }),
+    assertFailed(
+      await command.execute({ table: 'incident', query: 'active=true\nmalicious' }),
       /Invalid characters in argument 'query'/
     );
     assertNotCalled(mockProcessor.process);
@@ -211,23 +190,14 @@ describe('QueryCommand', () => {
 
   it('should reject an empty or whitespace-only query', async () => {
     const command = new QueryCommand(mockProcessor);
-    await assert.rejects(
-      command.execute({ table: 'incident', query: '' }),
-      /Missing required argument 'query'/
-    );
-    await assert.rejects(
-      command.execute({ table: 'incident', query: '   ' }),
-      /Missing required argument 'query'/
-    );
+    assertFailed(await command.execute({ table: 'incident', query: '' }), /Missing required argument 'query'/);
+    assertFailed(await command.execute({ table: 'incident', query: '   ' }), /Missing required argument 'query'/);
     assertNotCalled(mockProcessor.process);
   });
 
   it('should reject an invalid displayValue', async () => {
     const command = new QueryCommand(mockProcessor);
-    await assert.rejects(
-      command.execute({ table: 'incident', query: 'active=true', displayValue: 'yes' }),
-      /displayValue/
-    );
+    assertFailed(await command.execute({ table: 'incident', query: 'active=true', displayValue: 'yes' }), /displayValue/);
   });
 
   // The SDK requests `/api/now/table/${table}` unencoded, so anything but a
@@ -235,8 +205,8 @@ describe('QueryCommand', () => {
   for (const table of ['incident;ls', '../../api/now/v2/table/sys_user', 'incident?sysparm_limit=1', 'incident#x', 'a.b', '--auth=other-alias', '']) {
     it(`should reject a table that is not a table name: ${JSON.stringify(table)}`, async () => {
       const command = new QueryCommand(mockProcessor);
-      await assert.rejects(
-        command.execute({ table, query: 'active=true' }),
+      assertFailed(
+        await command.execute({ table, query: 'active=true' }),
         /Argument 'table' must be a table name: letters, digits, and "_"/
       );
       assertNotCalled(mockProcessor.process);
@@ -298,10 +268,7 @@ describe('QueryCommand', () => {
       ['timeout', -100, /Argument 'timeout' must be a positive integer/],
       ['timeout', 1.5, /Argument 'timeout' must be a positive integer/],
     ] as const) {
-      await assert.rejects(
-        command.execute({ table: 'incident', query: 'active=true', [name]: value }),
-        expected
-      );
+      assertFailed(await command.execute({ table: 'incident', query: 'active=true', [name]: value }), expected);
     }
     assertNotCalled(mockProcessor.process);
   });
@@ -315,8 +282,8 @@ describe('QueryCommand', () => {
   ]) {
     it(`should reject a select path outside the SDK grammar: ${select}`, async () => {
       const command = new QueryCommand(mockProcessor);
-      await assert.rejects(
-        command.execute({ table: 'incident', query: 'active=true', select }),
+      assertFailed(
+        await command.execute({ table: 'incident', query: 'active=true', select }),
         /Argument 'select' must be a dot\/bracket path/
       );
       assertNotCalled(mockProcessor.process);

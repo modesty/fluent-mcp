@@ -29,6 +29,27 @@
 // contradictory pair `array=false` + `array_denormalized=true`.
 //   e.g. tags: StringColumn({ label: 'Tags', array: true, arrayDenormalized: true })
 
+// ─── `useDynamicDefault`, `dynamicDefault` (SDK v4.15.0+) — applies to EVERY column type below ───
+// The field's initial value comes from a dynamic filter option (`sys_filter_option_dynamic`, e.g. "current user").
+// `dynamicDefault?: Record<'sys_filter_option_dynamic'> | string` (the record or its sys_id) is written to
+// sys_dictionary.dynamic_default_value (bootstrap attribute too); `useDynamicDefault?: boolean` to use_dynamic_default
+// (written `false` when unset). BOTH are needed: `dynamicDefault` without `useDynamicDefault: true` is only a build HINT
+// that `now-sdk build` never prints, and the value is still written but inert.
+// With a Record and no `default`, the build writes `default_value = 'javascript:<the record's script>'`. With a bare sys_id
+// and no `default` it cannot read the script: build WARNING, and no default_value is written - set `default` yourself.
+// The Record's sys_id is stable across rebuilds of the same project (it comes from keys.ts). Give the record
+// `available_for_default: true`, or it does not appear in the dictionary form's dynamic-default picker.
+// This replaces nothing: `dynamicValueDefinitions` has never had a 'dynamic_default' type (an object with that type
+// type-checks on some columns but writes nothing).
+//   e.g. const me = Record({ $id: Now.ID['me_default'], table: 'sys_filter_option_dynamic',
+//          data: { label: 'Current user', script: 'gs.getUserID()', table: 'sys_user', active: true, available_for_default: true } })
+//        assigned_to: ReferenceColumn({ referenceTable: 'sys_user', useDynamicDefault: true, dynamicDefault: me })
+
+// ─── `readOnly` vs `readOnlyOption` — REBUILD CHANGE in SDK v4.15.0 ───
+// `readOnly: true` WITHOUT `readOnlyOption` no longer writes `read_only_option` to the bootstrap dictionary XML, so an
+// install no longer overwrites the read-only option of an EXISTING field. The sys_dictionary record still carries
+// read_only_option = 'instance_configured'. Set `readOnlyOption` explicitly when the option itself must be enforced.
+
 // Creates a new Column (`sys_dictionary`)
 StringColumn({
  active: false, // boolean
@@ -75,11 +96,19 @@ ChoiceColumn({
 // ─── Choice values (`choices`) — applies to ChoiceColumn and any column exposing `choices` ───
 // `choices` is `Record<string | number, string | ChoiceConfig | ChoiceConfig[]>`. Each KEY is the STORED value; the value is:
 //   • a plain label string, e.g. { 1: 'High' }
-//   • a ChoiceConfig object: { label: 'High', sequence?: number, hint?: string, inactive?: boolean, dependentValue?: string | number, inactiveOnUpdate?: boolean, synonyms?: string[] }
+//   • a ChoiceConfig object: { label?: 'High', sequence?: number, hint?: string, inactive?: boolean, dependentValue?: string | number, inactiveOnUpdate?: boolean, synonyms?: string[] }
+//     `label` is OPTIONAL as of SDK v4.15.0 (it was required). An omitted label writes NO label to the bootstrap XML or
+//     sys_choice record. The build never copied the value into a missing label. Only transform did, and since v4.15.0
+//     it no longer does. Set `label` on every choice users see.
 //   • an ARRAY of ChoiceConfig — produces MULTIPLE `sys_choice` records for the same stored value. Use this to supply
 //     labels in MULTIPLE LANGUAGES (SDK v4.9.0+) via the `language` key, or to define dependent-value variants:
 //       choices: { 1: [ { label: 'Critical', sequence: 1, language: 'en' }, { label: 'Critique', sequence: 1, language: 'fr' } ] }
 //   `language` is a BCP 47 tag (e.g. 'en', 'fr'); defaults to the project's `defaultLanguage` in now.config.json.
+// Choices on a field your project does NOT define (a platform field such as incident.category, or one inherited from a
+// parent table) belong in `ChoiceSet({ table, field, choices })` from '@servicenow/sdk/core' (writes sys_choice_set +
+// sys_choice), never on a column here. A scoped app may target only its own tables. SDK v4.15.0: a sys_choice written
+// with `Record({ table: 'sys_choice', ... })` for such a field, with no matching ChoiceSet, is a BUILD ERROR
+// ("has no matching sys_choice_set record. Use ChoiceSet API instead."). It used to install under the wrong update name.
 
 ReferenceColumn({
  active: false, // boolean
@@ -98,7 +127,11 @@ ReferenceColumn({
  referenceQualCondition: '', // string, optional (SDK v4.14.0+) - the condition-builder value of the reference qualifier, i.e. the 'simple' slot (an encoded query such as 'active=true^EQ'), written to sys_dictionary.reference_qual_condition. It does NOT change the derived mode: `dynamicRefQual` still implies 'dynamic' and `referenceQual` 'advanced', else 'simple'. The snake_case spelling `reference_qual_condition` is NOT an alias - it is silently dropped
  useReferenceQualifier: 'simple', // 'simple' | 'dynamic' | 'advanced', optional - the type of reference qualifier applied to the field
  dynamicRefQual: '', // string | Record<'sys_filter_option_dynamic'>, optional - dynamic reference qualifier, use with useReferenceQualifier: 'dynamic'. Mutually exclusive with referenceQual
- referenceFloats: false, // boolean, optional - the referenced table's form gets an "edit" button in the related list for the current table
+ referenceFloats: false, // boolean, optional - the referenced table's form gets an "edit" button in the related list for the current table.
+   // REBUILD CHANGE (SDK v4.15.0): when unset, `reference_floats=false` is now written on EVERY sys_dictionary record (any
+   // column type) and on reference columns in the bootstrap XML, instead of being omitted
+ // attributes: { readonly_clickthrough: true } - with `readOnly: true`, keeps the reference (i) icon so users can still
+   // open the referenced record (a read-only reference field hides it otherwise; SDK v4.15.0 docs)
  dynamicCreation: false, // boolean, optional - if no reference is found for the field, allow creation of that target record
  dynamicCreationScript: '', // string, optional - populate the new record from the reference field based on the field value
  mtom: '', // string, optional (SDK v4.10.1+) - creates a MANY-TO-MANY relationship; the value is the relationship label displayed as a related list on the referenced table (e.g. 'Members'). Generates a `sys_collection` entry when the bootstrap XML is processed by the platform. Applicable only for ServiceNow scoped applications; for all other scoped applications define many-to-many relationships using the `sys_m2m` table instead
@@ -246,6 +279,9 @@ ConditionsColumn({
  attributes: {}, // object, snake_case name value pairs, see attribute list
  audit: false, // boolean
  default: '', // undefined | string
+ dependent: '', // string, optional - name of a TableNameColumn in the same table that supplies the condition builder's table.
+   // REBUILD CHANGE (SDK v4.15.0): now also writes dependent_on_field=<that column> and use_dependent_field=true (bootstrap
+   // and sys_dictionary), as DocumentIdColumn / FieldListColumn / TemplateValueColumn already did. Before, only `dependent` was written
  functionDefinition: `glidefunction:${""}`, // string, definition of a function that the field performs, such as a mathematical operation, field length computation, or day of the week calculation
  label: '', // string or array of Documentation object
  mandatory: false, // boolean

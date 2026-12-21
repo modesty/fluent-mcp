@@ -125,13 +125,27 @@ MaskedVariable({
 // Dropdown select box (single selection)
 SelectBoxVariable({
     question: '',           // mandatory
-    // + all base properties
-    // Choices are configured in the catalog builder UI or via choice definitions
+    choices: {              // Record<value, { label?, sequence?, hint?, inactive?, pricingDetails? }>, optional — one question_choice per key
+        '1': { label: 'High', sequence: 1 }, // key = stored value; label = shown text
+        '2': { sequence: 2 }, // label optional (SDK v4.15.0+ type): when omitted the KEY is written as the question_choice text
+    },                      // (CORRECTION: choices ARE authored here; earlier repo text said only the catalog builder UI)
+    choiceTable: '',        // TableName, optional — table whose field supplies the choices instead of `choices`
+    choiceField: '',        // string, optional — field on choiceTable
+    includeNone: false,     // boolean, optional — add a "None" option
+    uniqueValuesOnly: false, // boolean, optional
+    // + all base properties (defaultValue must be one of the choice keys)
 })
 
 // Radio button multiple choice (single selection displayed as radio buttons)
 MultipleChoiceVariable({
     question: '',           // mandatory
+    choices: {              // same shape as SelectBoxVariable.choices; label optional since SDK v4.15.0 (key used as the text)
+        yes: { label: 'Yes', sequence: 1 },
+        no: { label: 'No', sequence: 2 },
+    },
+    choiceDirection: 'down', // 'down' | 'across', optional
+    includeNone: false,     // boolean, optional
+    doNotSelectFirstChoice: false, // boolean, optional
     // + all base properties
 })
 

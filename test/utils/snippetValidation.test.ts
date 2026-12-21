@@ -5,18 +5,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { extractTypescript, installedSdkVersion } from '../../scripts/lib/validation.mjs';
 import {
   collectSnippets,
-  extractTypescript,
+  outputDrift,
   parseOptions,
   renderReport,
   validateSnippets,
 } from '../../scripts/validate-snippets.mjs';
 
 const projectRoot = process.cwd();
-const sdkVersion: string = JSON.parse(
-  fs.readFileSync(path.join(projectRoot, 'node_modules/@servicenow/sdk/package.json'), 'utf8')
-).version;
+const sdkVersion: string = installedSdkVersion(projectRoot);
 
 describe('snippet validation', () => {
   it('concatenates TypeScript fences without including prose or other languages', () => {
@@ -26,6 +25,31 @@ describe('snippet validation', () => {
       '```typescript', 'const b = 2', '```',
     ].join('\r\n')), 'const a = 1\n\nconst b = 2');
     assert.equal(extractTypescript('No code here'), '');
+  });
+
+  it('reads `ts` fences and info strings after the language, but not `tsx` (the spec and snippet validators share this parser)', () => {
+    assert.equal(extractTypescript([
+      '```ts', 'const a = 1', '```',
+      '```tsx', 'ignored()', '```',
+      '```typescript fluent', 'const b = 2', '```',
+      '```typescriptx', 'ignored()', '```',
+    ].join('\n')), 'const a = 1\n\nconst b = 2');
+  });
+
+  it('compares two builds byte for byte, masking only the fallback sys_id of a platform super_class', () => {
+    const output = (xml: string): Map<string, Buffer> => new Map([['dist/a.xml', Buffer.from(xml)]]);
+    const superClass = (name: string, id: string): string => `<x>\n<super_class name="${name}">${id}</super_class>\n</x>`;
+    const [id1, id2] = ['1'.repeat(32), '2'.repeat(32)];
+    assert.equal(outputDrift(output(superClass('task', id1)), output(superClass('task', id2))), '');
+    assert.match(outputDrift(output(superClass('task', id1)), output(superClass('incident', id1))),
+      /^dist\/a\.xml line 2: .*task.* became .*incident/);
+    assert.match(outputDrift(output(`<x>\n<value>${id1}</value>\n</x>`), output(`<x>\n<value>${id2}</value>\n</x>`)),
+      new RegExp(`^dist/a\\.xml line 2: "<value>${id1}</value>" became "<value>${id2}</value>"$`));
+    assert.equal(outputDrift(output('same'), output('same')), '');
+    assert.equal(
+      outputDrift(new Map([['dist/a.xml', Buffer.from('x')]]), new Map([['dist/b.xml', Buffer.from('x')]])),
+      'only the first build wrote dist/a.xml; only the second build wrote dist/b.xml'
+    );
   });
 
   it('accepts the existing filters and an explicit bounded worker count', () => {
@@ -124,6 +148,61 @@ ${table}` },
     assert.match(report, /empty\.md/);
   });
 
+  it('builds each project twice and fails a second-build error or output that changes between builds', { timeout: 120_000 }, async (t) => {
+    const snippets = [
+      // keys.ts types the key after the first build, so the second build is TS2322.
+      { name: 'second-build.md', code: `import { AiAgent, AiAgenticWorkflow } from '@servicenow/sdk/core'
+AiAgent({
+  $id: Now.ID['agent'],
+  name: 'Validator Agent',
+  description: 'Validator agent',
+  agentRole: 'Validator',
+  recordType: 'custom',
+  securityAcl: { $id: Now.ID['agent_acl'], type: 'Specific role', roles: ['itil'] },
+  dataAccess: { roleMap: ['itil'] },
+  versionDetails: [{ name: 'v1', number: 1, instructions: 'Validate.', state: 'published' }],
+})
+AiAgenticWorkflow({
+  $id: Now.ID['workflow'],
+  name: 'Validator Workflow',
+  description: 'Validator workflow',
+  recordType: 'custom',
+  securityAcl: { $id: Now.ID['workflow_acl'], type: 'Specific role', roles: ['itil'] },
+  team: { $id: Now.ID['team'], name: 'Validator Team', members: [Now.ID['agent']] },
+  versions: [{ name: 'v1', number: 1, instructions: 'Validate.', state: 'published' }],
+  triggerConfig: [],
+  dataAccess: { roleMap: ['itil'] },
+})` },
+      // A coalesce Now.ref inside step inputs: a new random sys_id in the same file on every build.
+      { name: 'value-drift.md', code: `import { Test } from '@servicenow/sdk/core'
+Test({ $id: Now.ID['test'], name: 'Validator test' }, (atf) => {
+  atf.server.impersonate({ $id: Now.ID['step'], user: Now.ref('sys_user', { user_name: 'validator.user' }) })
+})` },
+      // A coalesce Now.ref in ACL roles: each build writes the role link under a new sys_id.
+      { name: 'file-drift.md', code: `import { Acl } from '@servicenow/sdk/core'
+Acl({
+  $id: Now.ID['acl'],
+  type: 'record',
+  table: 'incident',
+  operation: 'read',
+  roles: [Now.ref('sys_user_role', { name: 'u_validator_role' })],
+})` },
+      // The one masked value: the fallback sys_id of a platform super_class.
+      { name: 'extends-platform.md', code: `import { Table, StringColumn } from '@servicenow/sdk/core'
+export const u_validator_task = Table({
+  name: 'u_validator_task',
+  extends: 'task',
+  schema: { u_text: StringColumn({}) },
+})` },
+    ];
+    const results = await validateSnippets(snippets, { projectRoot, sdkVersion, jobs: 2, signal: t.signal });
+    assert.deepEqual(results.map((r) => r.status), ['failed', 'failed', 'failed', 'passed'], JSON.stringify(results, null, 2));
+    assert.match(results[0]!.error, /^second build, with the keys the first one generated, failed: .*TS2322/);
+    assert.match(results[1]!.error,
+      /dead reference\): dist\/app\/update\/sys_atf_step_[0-9a-f]{32}\.xml line \d+: "\s*<value>[0-9a-f]{32}<\/value>" became "\s*<value>[0-9a-f]{32}<\/value>"$/);
+    assert.match(results[2]!.error, /dead reference\): only the first build wrote dist\/app\/update\/sys_security_acl_role_[0-9a-f]{32}\.xml; only the second build wrote /);
+  });
+
   it('rejects cancellation and worker failures instead of hanging or reporting success', { timeout: 10_000 }, async (t) => {
     const controller = new AbortController();
     controller.abort(new Error('validation cancelled'));
@@ -146,10 +225,11 @@ ${table}` },
   it('returns a failing CLI exit status and a complete report for bad snippets', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'snippet-cli-'));
     try {
-      fs.mkdirSync(path.join(root, 'scripts'));
+      fs.mkdirSync(path.join(root, 'scripts', 'lib'), { recursive: true });
       fs.mkdirSync(path.join(root, 'res', 'snippet'), { recursive: true });
       const script = path.join(root, 'scripts', 'validate-snippets.mjs');
       fs.copyFileSync(path.join(projectRoot, 'scripts', 'validate-snippets.mjs'), script);
+      fs.copyFileSync(path.join(projectRoot, 'scripts', 'lib', 'validation.mjs'), path.join(root, 'scripts', 'lib', 'validation.mjs'));
       fs.symlinkSync(path.join(projectRoot, 'node_modules'), path.join(root, 'node_modules'), 'junction');
       fs.writeFileSync(path.join(root, 'res', 'snippet', 'fluent_snippet_bad_0001.md'), [
         '```typescript', "import { Role } from '@servicenow/sdk/core'",

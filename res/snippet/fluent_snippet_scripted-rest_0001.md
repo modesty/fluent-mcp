@@ -7,7 +7,8 @@ import { RestApi, Acl, Role } from '@servicenow/sdk/core'
 const apiUserRole = Role({ name: 'x_snc_example.guid_api_user' })
 const apiAdminRole = Role({ name: 'x_snc_example.guid_api_admin', containsRoles: [apiUserRole] })
 
-// The ACL referenced by the API and its route. A 'rest_endpoint' ACL must use operation 'execute'.
+// The ACL referenced by the API and its route, with operation 'execute'. Since SDK v4.15.0 the build also
+// accepts other operations on a 'rest_endpoint' ACL, such as the per-method 'http_get'.
 const restAcl = Acl({
     $id: Now.ID['get_guid_rest_api_acl'],
     name: 'get_guid_api_access',

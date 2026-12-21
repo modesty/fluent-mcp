@@ -1,21 +1,27 @@
-# **Context**: InboundEmailAction spec: Used to configure how ServiceNow processes incoming emails — creating records, updating existing records, or running custom logic when emails are received (`sys_email_action`).
+# **Context**: InboundEmailAction spec: Used to configure how ServiceNow processes incoming emails — creating records, updating existing records, or running custom logic when emails are received (`sysevent_in_email_action`).
 
 ```typescript
-// Creates a new Inbound Email Action (`sys_email_action`)
+// Creates a new Inbound Email Action (`sysevent_in_email_action` — the build writes this table; older repo text naming `sys_email_action` was wrong)
 import { InboundEmailAction } from '@servicenow/sdk/core'
 
 InboundEmailAction({
   $id: '',                    // string | number | ExplicitKey<string>, mandatory
   action: 'record_action',    // 'record_action' | 'reply_email', mandatory — default: 'record_action'
-  name: '',                   // string, optional — admin-facing name
+  name: '',                   // string, optional — admin-facing name. Max 40 characters: the instance truncates longer names (build warning, SDK v4.15.0+)
   description: '',            // string, optional — documents the purpose
   table: 'incident',          // keyof Tables, optional — target table (e.g. 'incident', 'sc_req_item')
-  type: 'new',                // 'new' | 'reply' | 'forward', optional — when to trigger (default 'new')
+  type: 'new',                // '' | 'new' | 'reply' | 'forward', optional — when to trigger (default 'new')
+                              //   '' (SDK v4.15.0+) = ALL email types (new, reply and forward; "-- None --" on the instance), written as an empty `type`.
+                              //   Omitting `type` is NOT the same: it writes 'new'. With '' check current.isNewRecord() in the script:
+                              //   a reply gets the existing matched record, a new/forwarded email a new unsaved record.
   active: false,              // boolean, optional — default false
   order: 100,                 // number, optional — execution order when multiple actions match (default 100)
   eventName: 'email.read',    // string, optional — event name that triggers this action
   stopProcessing: false,      // boolean, optional — stop downstream actions after this one runs (default false)
-  conditionScript: '',        // string, optional — server-side condition that must evaluate true
+  conditionScript: '',        // string, optional — server-side condition that must evaluate true.
+                              //   Max 254 characters: longer is a BUILD ERROR since SDK v4.15.0 (the instance used to truncate it silently,
+                              //   breaking the script). Keep it a short expression; move longer logic into a Script Include it calls, or,
+                              //   for 'record_action', into `script`.
   filterCondition: '',        // string, optional — encoded query to filter target records
   from: '',                   // string | Record<'sys_user'>, optional — restrict to specific sender
   requiredRoles: [],          // (string | Role)[], optional — roles the sender must have
@@ -27,6 +33,10 @@ InboundEmailAction({
                               //                       email (EmailWrapper), logger (ScopedEmailLogger),
                               //                       classifier (EmailClassifier)
                               //   Prefer Now.include('./script.js') over inline strings.
+  $meta: { installMethod: 'once', useEsLatest: true }, // optional (SDK v4.15.0+): { installMethod?: 'first install' | 'demo' | 'once', useEsLatest?: boolean }
+                              //   installMethod: 'first install' -> unload, 'once' -> apply_once; not 'demo' (an inbound email action is application metadata,
+                              //   demo data is only for rows of tables that do not extend sys_metadata). useEsLatest writes a sys_es_latest_script companion
+                              //   record so `script` runs on the latest ECMAScript version.
 }): InboundEmailAction
 ```
 

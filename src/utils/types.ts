@@ -2,6 +2,7 @@
  * Type definitions for utility functions
  */
 import type { ZodRawShape } from 'zod';
+import { toError } from './errors.js';
 
 /**
  * The values an argument accepts beyond its primitive type. Compiled into the
@@ -150,7 +151,7 @@ export interface CommandProcessor {
   ): Promise<CommandResult>;
 }
 
-export interface CommandExecutor {
+interface CommandExecutor {
   /**
    * @param args Tool arguments.
    * @param signal Optional abort signal from the MCP client (`tools/call`
@@ -166,7 +167,7 @@ export type EnsureAuthValidated = () => Promise<void>;
 /**
  * Metadata annotations for tools: https://modelcontextprotocol.io/docs/concepts/tools
  */
-export interface CommandAnnotations {
+interface CommandAnnotations {
   title?: string;             // Human-readable title for the tool
   readOnlyHint?: boolean;     // If true, the tool does not modify its environment
   destructiveHint?: boolean;  // If true, the tool may perform destructive updates
@@ -175,7 +176,7 @@ export interface CommandAnnotations {
   [key: string]: unknown;
 }
 
-export interface CommandMetadata {
+interface CommandMetadata {
   name: string;
   description: string;
   arguments: CommandArgument[];
@@ -198,18 +199,11 @@ export type CLICommand = CommandExecutor & CommandMetadata;
  */
 export const CommandResultFactory = {
   /**
-   * Normalize an unknown error to an Error instance
-   */
-  normalizeError(error: unknown): Error {
-    return error instanceof Error ? error : new Error(String(error));
-  },
-
-  /**
    * Create a success result, optionally with structured content for tools that
    * declare an MCP output schema.
    */
-  success(output: string, exitCode = 0, structuredContent?: { [key: string]: unknown }): CommandResult {
-    return { exitCode, success: true, output, ...(structuredContent && { structuredContent }) };
+  success(output: string, structuredContent?: { [key: string]: unknown }): CommandResult {
+    return { exitCode: 0, success: true, output, ...(structuredContent && { structuredContent }) };
   },
 
   /**
@@ -232,7 +226,7 @@ export const CommandResultFactory = {
    * Presentation formatting (prefixes, exit codes) is applied by ToolsManager.formatResult().
    */
   fromError(error: unknown, exitCode = 1): CommandResult {
-    const normalizedError = CommandResultFactory.normalizeError(error);
+    const normalizedError = toError(error);
     return {
       exitCode,
       success: false,
@@ -249,7 +243,7 @@ export const CommandResultFactory = {
       exitCode,
       success: false,
       output,
-      error: CommandResultFactory.normalizeError(error),
+      error: toError(error),
     };
   },
 };

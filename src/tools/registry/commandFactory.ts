@@ -14,6 +14,7 @@ import {
   CicdAppCommand,
   CicdTestCommand,
   ExecScriptCommand,
+  MoveCommand,
 } from '../commands/index.js';
 
 /**
@@ -57,6 +58,7 @@ export class CommandFactory {
       new CicdAppCommand(executor, ensureAuthValidated),
       new CicdTestCommand(executor, ensureAuthValidated),
       new ExecScriptCommand(executor, ensureAuthValidated),
+      new MoveCommand(executor, ensureAuthValidated),
     ];
   }
 }

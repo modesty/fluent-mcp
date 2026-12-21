@@ -10,16 +10,23 @@ AiAgent({
 	active: true,
 	agentType: 'internal',
 	channel: 'nap_and_va',
+	recordType: 'custom',
 	securityAcl: {
 		$id: Now.ID['agent_it_support_acl'],
 		type: 'Specific role',
 		roles: ['itil'],
 	},
+	// Dynamic User: the agent runs as the caller, limited to these roles (required when runAsUser is not set)
+	dataAccess: {
+		roleMap: ['itil'],
+	},
 	tools: [
 		{
 			name: 'Reset Password',
 			type: 'subflow',
-			subflowId: Now.ID['subflow_password_reset'],
+			// sys_id of the existing subflow found by Tool Discovery (query sys_hub_flow, including OOB/global).
+			// A Now.ID key that names no record in the project writes an empty target_document.
+			subflowId: '4f2a1c9b0e3d4a5b8c7d6e5f4a3b2c1d',
 			description: 'Resets user password via identity management subflow',
 			executionMode: 'copilot',
 		},
@@ -43,7 +50,8 @@ AiAgent({
 		{
 			name: 'Create Access Request',
 			type: 'catalog',
-			catalogItemId: Now.ID['cat_item_access_request'],
+			// sys_id of the existing catalog item (query sc_cat_item)
+			catalogItemId: '9b8a7c6d5e4f40312a1b0c9d8e7f6a5b',
 			description: 'Creates an access provisioning request via service catalog',
 		},
 	],

@@ -21,29 +21,22 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { CommandResult } from '../../src/utils/types.js';
 import { assertCalledTimes, assertCalledWith, assertNotCalled } from '../support/mockAssertions.js';
-import { loggerFixture, sdkCliFixture } from '../support/fixtures.js';
+import { SDK_BIN, loggerFixture, sdkCliFixture, sessionFixture } from '../support/fixtures.js';
 
 // SessionManager mock: getInstance() always returns the same instance, so the
 // assertions read setWorkingDirectory straight from it.
-const sessionInstance = {
-  getWorkingDirectory: mock.fn(() => '/previous/project'),
-  setWorkingDirectory: mock.fn((_directory: string): void => undefined),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn((): unknown => undefined),
-  setAuthValidationResult: mock.fn(),
-};
-const SessionManager = {
-  getInstance: mock.fn(() => sessionInstance),
-};
-mock.module('../../src/utils/sessionManager.js', { namedExports: { SessionManager } });
+const {
+  session: sessionInstance,
+  getInstance: getSessionInstance,
+  mockOptions: sessionMockOptions,
+} = sessionFixture({ workingDirectory: '/previous/project' });
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
 
 const { InitCommand, VALID_TEMPLATES } = await import('../../src/tools/commands/initCommand.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
 const SYS_ID = 'a1b2c3d4e5f6789012345678901234ab';
 /** A lazy validation of SN_INSTANCE_URL that found no matching profile. */
 const REJECTED_VALIDATION = {
@@ -137,7 +130,7 @@ describe('InitCommand', () => {
     expected.every((value) => sdkArgs.includes(value));
 
   beforeEach(() => {
-    SessionManager.getInstance.mock.resetCalls();
+    getSessionInstance.mock.resetCalls();
     for (const fn of Object.values(sessionInstance)) fn.mock.resetCalls();
     // An alias one test sets must not reach the next.
     sessionInstance.getAuthAlias.mock.mockImplementation(() => undefined);
@@ -147,37 +140,6 @@ describe('InitCommand', () => {
     processMock = createProcessMock();
     mockExecutor = { process: processMock };
     initCommand = new InitCommand(mockExecutor);
-  });
-
-  it('should have correct properties', () => {
-    assert.equal(initCommand.name, 'init_fluent_app');
-    assert.ok(initCommand.description.includes('Initialize a new Fluent'));
-    assert.ok(initCommand.description.includes('convert'));
-    assert.ok(initCommand.arguments.length > 0);
-
-    const intentArg = initCommand.arguments.find((arg) => arg.name === 'intent');
-    assert.equal(intentArg?.required, false);
-    assert.ok(intentArg?.description.includes('conversion'));
-    assert.ok(intentArg?.description.includes('creation'));
-
-    const workingDirArg = initCommand.arguments.find((arg) => arg.name === 'workingDirectory');
-    assert.equal(workingDirArg?.required, true);
-
-    const templateArg = initCommand.arguments.find((arg) => arg.name === 'template');
-    assert.equal(templateArg?.required, false); // Only required for creation intent, not globally
-    assert.ok(templateArg?.description.includes('For creation only'));
-
-    const appNameArg = initCommand.arguments.find((arg) => arg.name === 'appName');
-    assert.equal(appNameArg?.required, false);
-    assert.ok(appNameArg?.description.includes('For creation'));
-
-    const scopeNameArg = initCommand.arguments.find((arg) => arg.name === 'scopeName');
-    assert.equal(scopeNameArg?.required, false);
-    assert.ok(scopeNameArg?.description.includes('x_'));
-
-    const fromArg = initCommand.arguments.find((arg) => arg.name === 'from');
-    assert.equal(fromArg?.required, false);
-    assert.ok(fromArg?.description.includes('For conversion'));
   });
 
   // MCP 2026-07-28 (SEP-2322) removed server-initiated requests, so the tool no

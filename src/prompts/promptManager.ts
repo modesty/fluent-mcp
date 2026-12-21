@@ -5,9 +5,11 @@ import path from 'node:path';
 import { z } from 'zod';
 import { getProjectRootPath } from '../config.js';
 import logger from '../utils/logger.js';
-import { CommandResultFactory, ResourceType } from '../utils/types.js';
+import { ResourceType } from '../utils/types.js';
+import { errorMessage } from '../utils/errors.js';
 import { ResourceCatalog } from '../res/resourceCatalog.js';
 import { ServiceNowMetadataType } from '../types.js';
+import { KNOWLEDGE_TOOL_NAME } from '../tools/resources/resourceTools.js';
 
 /** Single source of truth for the supported metadata types (see src/types.ts). */
 const ALL_METADATA_TYPES: readonly string[] = Object.values(ServiceNowMetadataType);
@@ -127,7 +129,7 @@ export class PromptManager {
     try {
       files = await fs.readdir(promptDir);
     } catch (error) {
-      logger.warn(`Could not read prompt directory ${promptDir}: ${CommandResultFactory.normalizeError(error).message}`);
+      logger.warn(`Could not read prompt directory ${promptDir}: ${errorMessage(error)}`);
       return;
     }
 
@@ -137,7 +139,7 @@ export class PromptManager {
       try {
         loaded.push(parsePromptFile(name, await fs.readFile(path.join(promptDir, file), 'utf-8')));
       } catch (error) {
-        logger.error(`Failed to load prompt ${name}: ${CommandResultFactory.normalizeError(error).message}`);
+        logger.error(`Failed to load prompt ${name}: ${errorMessage(error)}`);
       }
     }
     this.prompts = loaded;
@@ -169,7 +171,7 @@ export class PromptManager {
    * Render a prompt for the requested metadata types. For each requested type
    * it injects a real authoring summary drawn from the shipped instruction
    * resource plus explicit pointers to the knowledge tool
-   * (`get_fluent_knowledge`) and URIs (`sn-spec://` etc.),
+   * ({@link KNOWLEDGE_TOOL_NAME}) and URIs (`sn-spec://` etc.),
    * then appends the complete, enum-derived catalog of supported types.
    * @param metadataList The comma-separated `metadata_list` argument (MCP prompt
    *   arguments are strings on the wire, e.g. "table,business-rule"). An absent
@@ -186,7 +188,7 @@ export class PromptManager {
 
     const total = ALL_METADATA_TYPES.length;
     const catalog =
-      `---\n\nAll ${total} supported metadata types (call \`get_fluent_knowledge\` with only a kind to list them at any time):\n\n` +
+      `---\n\nAll ${total} supported metadata types (call \`${KNOWLEDGE_TOOL_NAME}\` with only a kind to list them at any time):\n\n` +
       `${ALL_METADATA_TYPES.join(', ')}.`;
 
     const selected = sections.length > 0
@@ -204,11 +206,11 @@ export class PromptManager {
   private async renderTypeSection(type: string): Promise<string> {
     if (!ALL_METADATA_TYPES.includes(type)) {
       return `### ${type}\n\n\`${type}\` is not a recognized Fluent metadata type. ` +
-        `Call \`get_fluent_knowledge\` with only a kind to see all ${ALL_METADATA_TYPES.length} supported types.`;
+        `Call \`${KNOWLEDGE_TOOL_NAME}\` with only a kind to see all ${ALL_METADATA_TYPES.length} supported types.`;
     }
 
     const pointers =
-      `Fetch full details on demand: \`get_fluent_knowledge\` (metadataType: "${type}", kind: "spec", "instruct" or "snippet") ` +
+      `Fetch full details on demand: \`${KNOWLEDGE_TOOL_NAME}\` (metadataType: "${type}", kind: "spec", "instruct" or "snippet") ` +
       `— or read \`sn-spec://${type}\`, \`sn-instruct://${type}\`, \`sn-snippet://${type}/0001\`.`;
 
     let summary = '';
@@ -220,7 +222,7 @@ export class PromptManager {
     } catch (error) {
       // A missing/unreadable instruct resource must not break prompt rendering;
       // the tool/URI pointers below still guide the caller to the content.
-      logger.debug(`Instruct summary unavailable for '${type}': ${CommandResultFactory.normalizeError(error).message}`);
+      logger.debug(`Instruct summary unavailable for '${type}': ${errorMessage(error)}`);
     }
 
     const body = summary ? `${summary}\n\n${pointers}` : pointers;

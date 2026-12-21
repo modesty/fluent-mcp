@@ -4,15 +4,15 @@ import {
   CommandResult,
   CommandResultFactory,
   EnsureAuthValidated,
-  ProcessRunOptions,
 } from '../../utils/types.js';
-import { BaseCLICommand } from './baseCommand.js';
+import { BaseCLICommand, SdkInvocation } from './baseCommand.js';
 import { SessionManager } from '../../utils/sessionManager.js';
-import { FlagConfig } from './cliArgv.js';
 import logger from '../../utils/logger.js';
 import { getConfig, getProjectRootPath } from '../../config.js';
 import { resolveProjectDirectory } from '../../utils/projectDirectory.js';
 import { ENVELOPE_RUN_OPTIONS, shapeEnvelopeResult } from '../../utils/jsonSelect.js';
+import { runnerTimeoutForResponseTimeout } from './responseTimeout.js';
+import { cliOption } from './cliArgv.js';
 
 export const WORKING_DIRECTORY_ARGUMENT: CommandArgument = {
   name: 'workingDirectory',
@@ -36,20 +36,33 @@ export const SOURCE_ARGUMENT: CommandArgument = {
   description: 'Path to the directory that contains package.json configuration',
 };
 
-/** Options for `SessionAwareCLICommand.executeSdkCommand`. */
-export interface ExecuteSdkOptions {
-  /** Fixed CLI tokens appended after mapped flags (before `--debug`), e.g. `['--output=json']`. */
-  fixedFlags?: readonly string[];
+/**
+ * How `SessionAwareCLICommand.executeSdkCommand` runs one SDK subcommand: the
+ * argv shape of {@link SdkInvocation} (the runner budget comes from
+ * `resolveTimeoutMs`), plus auth, project and envelope handling.
+ */
+export interface ExecuteSdkOptions extends Omit<SdkInvocation, 'subcommand' | 'timeoutMs' | 'includeDebug'> {
+  /** The SDK subcommand token(s), e.g. `'build'` or `['cicd', 'test', 'run']`. */
+  subcommand: string | readonly string[];
   /** Require an auth alias up front and return `missingAuthResult()` when none resolves. */
   requireAuth?: boolean;
   /** Explicit working directory (skips `getWorkingDirectory` / `requiresProject`). */
   cwd?: string;
   /** Capture stdout whole and apply client-side `select` + bounding (`shapeEnvelopeResult`). */
   envelope?: { select?: unknown; raw?: boolean };
-  /** Skip `validateArgs` when the caller already validated before pre-flight work. */
-  validated?: boolean;
-  /** Per-call process options (when `envelope` is not set). */
-  processOptions?: ProcessRunOptions;
+}
+
+/**
+ * The machine-output options of a command with `output` and `select`
+ * (`OUTPUT_ARGUMENT`, `selectArgument`): the CLI prints its JSON envelope
+ * (`--output`, "json" unless the caller asked for "raw"), and the tool applies
+ * `select` to a successful envelope itself.
+ */
+export function machineOutputOptions(args: Record<string, unknown>): Pick<ExecuteSdkOptions, 'fixedFlags' | 'envelope'> {
+  return {
+    fixedFlags: [cliOption('--output', typeof args.output === 'string' ? args.output : 'json')],
+    envelope: { select: args.select, raw: args.output === 'raw' },
+  };
 }
 
 /**
@@ -86,7 +99,7 @@ export async function resolveAuthAlias(
  * `SN_INSTANCE_URL`) or succeeded, so only an unconfigured server falls back
  * to the CLI default profile.
  */
-export function authValidationFailureMessage(): string | undefined {
+function authValidationFailureMessage(): string | undefined {
   const validation = SessionManager.getInstance().getAuthValidationResult();
   if (validation?.status === 'validation_error' || validation?.status === 'not_authenticated') {
     return [validation.message, validation.actionRequired].filter(Boolean).join('\n\n');
@@ -95,7 +108,7 @@ export function authValidationFailureMessage(): string | undefined {
 }
 
 /** The outcome of {@link resolveAuthOrFailure}: an alias, or why there is none. */
-export interface AuthResolution {
+interface AuthResolution {
   alias?: string;
   /** Set when `SN_INSTANCE_URL` is configured but resolved no alias. */
   failure?: string;
@@ -192,55 +205,46 @@ export abstract class SessionAwareCLICommand extends BaseCLICommand {
   }
 
   /**
-   * Execute an SDK command with argument mapping to CLI flags.
-   * Automatically resolves auth from session when 'auth' is in flagMapping but not provided in args.
-   * Uses resolveTimeoutMs(args) for process execution.
+   * Run one SDK subcommand with its validated arguments (see `execute()`)
+   * mapped to CLI flags (`buildSdkArgv`).
+   * Resolves auth from the session when `auth` is in `flags` but not in `args`,
+   * and runs with the budget from `resolveTimeoutMs(args)`.
    *
    * A string flag config takes the argument's value (`--flag=value`). An object
    * config is a boolean flag: `true` emits the bare flag, and `false` emits the
    * yargs negation (`--no-<flag>`) only when marked `negatable`, the only way to
    * turn off a CLI flag that defaults to true. Without it, `false` emits nothing.
-   * @param sdkCommand The SDK command name (e.g., 'build', 'install')
-   * @param args The command arguments object
-   * @param flagMapping Optional mapping of arg names to CLI flags
-   * @param positionalArgs Optional positional arguments to append at the end
+   * @param args The validated command arguments
+   * @param options The subcommand, its flag map and positionals, and how it runs
    * @param signal Optional abort signal from the MCP client (kills the child on cancel)
-   * @param options Optional per-call process options (e.g. a raised stdout capture cap)
    * @returns The command result
    */
   protected async executeSdkCommand(
-    sdkCommand: string | readonly string[],
     args: Record<string, unknown>,
-    flagMapping: Record<string, FlagConfig> = {},
-    positionalArgs: readonly string[] = [],
-    signal?: AbortSignal,
-    options?: ExecuteSdkOptions
+    options: ExecuteSdkOptions,
+    signal?: AbortSignal
   ): Promise<CommandResult> {
-    // Validate caller args with the command's input schema before auth injection
-    // or argv construction, unless the caller already ran validateArgs up front.
-    if (!options?.validated) {
-      this.validateArgs(args);
-    }
+    const { requireAuth, cwd: explicitCwd, envelope, ...invocation } = options;
 
     // Resolve auth from the session when 'auth' is mapped (or required up front).
     // With SN_INSTANCE_URL configured, a failed validation stops the command before
     // spawn: without --auth the CLI would use its default profile, which may name an
     // unrelated instance. Without SN_INSTANCE_URL, an optional auth falls back to it.
-    if (options?.requireAuth || ('auth' in flagMapping && !args.auth)) {
+    if (requireAuth || (invocation.flags && 'auth' in invocation.flags && !args.auth)) {
       const providedAuth = typeof args.auth === 'string' ? args.auth : undefined;
       const { alias, failure } = await resolveAuthOrFailure(providedAuth, this.ensureAuthValidated);
       if (alias) {
         args = { ...args, auth: alias };
       } else if (failure) {
         return CommandResultFactory.error(failure);
-      } else if (options?.requireAuth) {
+      } else if (requireAuth) {
         return this.missingAuthResult();
       }
     }
 
     let cwd: string;
-    if (options?.cwd !== undefined) {
-      cwd = options.cwd;
+    if (explicitCwd !== undefined) {
+      cwd = explicitCwd;
     } else if (!this.requiresProject) {
       // The CLI resolves nothing from its cwd for this command, so the installed
       // package directory is a neutral cwd and no Fluent project is needed.
@@ -259,26 +263,19 @@ export abstract class SessionAwareCLICommand extends BaseCLICommand {
       }
     }
 
-    const processOptions = options?.envelope ? ENVELOPE_RUN_OPTIONS : options?.processOptions;
     let result: CommandResult;
     try {
       result = await this.runBundledSdk(args, {
-        subcommand: sdkCommand,
-        flags: flagMapping,
-        positionals: positionalArgs,
-        fixedFlags: options?.fixedFlags,
+        ...invocation,
         cwd,
         timeoutMs: this.resolveTimeoutMs(args),
-        signal,
-        processOptions,
-      });
+        processOptions: envelope ? ENVELOPE_RUN_OPTIONS : invocation.processOptions,
+      }, signal);
     } catch (error) {
       return CommandResultFactory.fromError(error);
     }
 
-    return options?.envelope
-      ? shapeEnvelopeResult(result, options.envelope.select, options.envelope.raw)
-      : result;
+    return envelope ? shapeEnvelopeResult(result, envelope.select, envelope.raw) : result;
   }
 
   /**
@@ -289,14 +286,20 @@ export abstract class SessionAwareCLICommand extends BaseCLICommand {
   protected readonly requiresProject: boolean = true;
 
   /**
-   * The runner timeout for one invocation. Defaults to the command's static
-   * timeoutMs; commands whose CLI accepts its own caller-tunable timeout override
-   * this so the runner never kills the child before the CLI can report it.
-   * `FLUENT_MCP_COMMAND_TIMEOUT_MS` still wins over the value returned here.
-   * @param _args The (validated) command arguments
+   * The runner timeout for one invocation: the command's static timeoutMs,
+   * extended past the instance waits a caller raised (`timeoutSeconds`,
+   * `connectTimeoutSeconds`), so the runner never kills the child before the
+   * CLI can report its own timeout. Only a command that declares those
+   * arguments can receive them: the strict input schema rejects them elsewhere.
+   * A command whose CLI wait has another shape (a polling `pollTimeout`, the
+   * exec `timeoutMs`) overrides this. `FLUENT_MCP_COMMAND_TIMEOUT_MS` still
+   * wins over the value returned here.
+   * @param args The (validated) command arguments
    * @returns The timeout in milliseconds, or undefined for the runner default
    */
-  protected resolveTimeoutMs(_args: Record<string, unknown>): number | undefined {
-    return this.timeoutMs;
+  protected resolveTimeoutMs(args: Record<string, unknown>): number | undefined {
+    return this.timeoutMs === undefined
+      ? undefined
+      : runnerTimeoutForResponseTimeout(this.timeoutMs, args.timeoutSeconds, args.connectTimeoutSeconds);
   }
 }

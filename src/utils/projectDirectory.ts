@@ -16,14 +16,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { CommandResultFactory } from './types.js';
+import { errorMessage } from './errors.js';
 import logger from './logger.js';
 
 /** The remedy a project command's directory error ends with. */
 const PROJECT_REMEDY = 'Supply the absolute path of a Fluent project directory.';
 
 /** The remedy an init destination error ends with. */
-export const INIT_DESTINATION_REMEDY =
+const INIT_DESTINATION_REMEDY =
   'Supply an empty absolute directory or a new absolute directory path to create.';
 
 /** Where an init project will be written, and whether that directory must be created first. */
@@ -137,7 +137,7 @@ export function createInitDestination(destination: InitDestination): boolean {
     return true;
   } catch (error) {
     throw new Error(
-      `Failed to create workingDirectory ${destination.directory}: ${CommandResultFactory.normalizeError(error).message}`,
+      `Failed to create workingDirectory ${destination.directory}: ${errorMessage(error)}`,
       { cause: error }
     );
   }
@@ -155,7 +155,7 @@ export function removeCreatedDestination(directory: string): void {
     logger.info(`Removed working directory created for the failed init: ${directory}`);
   } catch (error) {
     logger.warn(`Left working directory in place after the failed init: ${directory}`, {
-      error: CommandResultFactory.normalizeError(error).message,
+      error: errorMessage(error),
     });
   }
 }
@@ -185,7 +185,7 @@ function canonicalPath(requested: string, source: string, remedy: string): strin
   } catch (error) {
     if ((error as { code?: unknown }).code === 'ENOENT') return undefined;
     throw new Error(
-      `${source} cannot be resolved: ${requested} (${CommandResultFactory.normalizeError(error).message}). ${remedy}`,
+      `${source} cannot be resolved: ${requested} (${errorMessage(error)}). ${remedy}`,
       { cause: error }
     );
   }

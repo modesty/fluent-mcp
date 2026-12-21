@@ -7,7 +7,7 @@ ScheduledScript({
 	name: 'run once scheduled script execution',
 	active: true,
 	conditional: true,
-	condition: `gs.getProperty('scheduled_job_2_ran') === 'false'`,
+	condition: `gs.getProperty('scheduled_job_ran_2', 'false') === 'false'`,
 	frequency: 'once',
 	executionStart: '2025-03-13 12:00:00',
 	script: `// Set the property to indicate the job has run

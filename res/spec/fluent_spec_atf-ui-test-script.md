@@ -17,6 +17,13 @@ Test(
         // Prefer Now.include('./file.script.js') to keep the body in a real .js file (IDE support).
         // Use an inline template literal ONLY for trivial one-liners or when interpolating a prior step's output.
         // Max 8000 characters. `await` is supported. No imports needed — all globals are injected.
+        // Comments count against the 8000: keep them terse. When a working script goes over after a real fix, split it into a
+        // second runTest() step at that point instead of trimming comments or diagnostics to re-fit.
+    timeout: Duration({ seconds: 120 }), // Duration, optional - the WHOLE step's budget: navigate, every click and every waitFor/findBy*
+        // draw from one clock. Default 30 s. Raise it deliberately for any journey with more than ~3-4 real actions, and give the wait
+        // after a submit/save a generous timeout (90 s+). Duration() needs no import; a plain { seconds: 120 } also works.
+        // SDK v4.15.0+: Duration() is written (through SDK v4.14.3 the build dropped it silently). After install, check that
+        // sys_atf_step.timeout is non-empty: an empty value means the 30 s default applies.
     }): void
   }
 )
@@ -26,9 +33,17 @@ Test(
 //           queryBy* (async, null if 0 matches — conditional checks), getAllBy* / findAllBy* / queryAllBy* (arrays).
 //           Suffixes: ByRole, ByText, ByLabelText, ByPlaceholderText, ByTestId, ByDisplayValue, BySelector, ByAltText, ByTitle.
 //           Query options go in the opts object: findByRole('button', { name: 'Submit', exact: true, timeout: 15000 }).
-//           Strict mode: every getBy*/findBy*/queryBy* must resolve to exactly ONE element. Shadow DOM is pierced automatically.
+//           Strict mode: every getBy*/findBy*/queryBy* must resolve to exactly ONE element. Shadow DOM is pierced automatically
+//           (by screen queries and sn_atf.querySelector*, NOT by plain document.querySelector, also not inside sn_atf.evaluate).
+//           Async: findBy*, findAllBy*, queryBy*. getAllBy* is sync (the SDK v4.15.0 guide corrected an earlier "async").
+//           Multiple matches: scope with within(), or findAllBy* and FILTER on what actually differs (tag, class, attribute,
+//           exact text) — never take [0] / .at(-1). For a name that can gain a state suffix use a boundary-anchored regex
+//           { name: /^Save(,|$)/ } rather than bare exact: true (or a suffix regex /Save$/i, which also matches "+ Save").
+//           Never pass a RegExp to toHaveValue() (it never matches): read el.value and use toMatch().
 // user    — interactions (element is the first argument): click, dblClick, type, clear, selectOptions, deselectOptions,
 //           upload, hover, unhover, keyboard, tab, copy, cut, paste. (No .fill/.impersonate/.navigate/.evaluate.)
+// location — inside the script this is the test-RUNNER shell, not the app (which renders in an iframe): location.href/.pathname
+//           and document.title never reflect the app. Read the app URL with await sn_atf.evaluate(() => window.location.href).
 // sn_atf  — ServiceNow APIs: navigate(url) (prefer relative), reload, goBack, goForward, evaluate(fn) (access g_form/g_user),
 //           impersonate(userName) (username OR sys_id; auto-reverts at step end), waitForElementToBeRemoved(el, opts),
 //           delay(ms) (last resort), querySelector/querySelectorAll/getActiveElement (shadow-piercing), upload helpers.
@@ -52,4 +67,29 @@ Test(
 //   const insert = atf.server.recordInsert({ $id: Now.ID['ins'], table: 'sn_travel_request', fieldValues: { short_description: 'x' } })
 //   atf.uiTestScript.runTest({ $id: Now.ID['view'], script: `await sn_atf.navigate('/now/app/record/' + '${insert.record_id}')` })
 // Do NOT interpolate module-level constants or external (DB-lookup) values — write those as inline literals.
+```
+
+```typescript
+// ─── Checking the message after a blocked submit (SDK v4.15.0 guides) ───
+// atf.form.submitForm({ assert: 'form_submission_canceled_in_browser' }) and
+// atf.catalog.orderCatalogItem({ assert: 'form_submission_cancelled_in_browser' }) prove only that the submit was blocked.
+// To assert the message the user sees, add a runTest step DIRECTLY AFTER the blocked submit whose script does NOT navigate
+// (navigating reloads the page and clears the message). Keep the blocked-submit step's own assert.
+Test({ $id: Now.ID['location_mandatory_message'], name: 'Stockroom: submit without Location shows the mandatory message' }, (atf) => {
+  // (a real test starts with atf.server.createUser for a dedicated user holding the app's role — see the atf instructions)
+  atf.form.openNewForm({ $id: Now.ID['open_stockroom'], table: 'alm_stockroom' })
+  atf.form.submitForm({ $id: Now.ID['submit_blocked'], assert: 'form_submission_canceled_in_browser' })
+  atf.uiTestScript.runTest({
+    $id: Now.ID['assert_message'],
+    // The mandatory message has role 'alert', but so do other messages on the page: pick the one with the sentence.
+    // Not findByRole('alert') (fails when >1 message) and not findByText (matches the visible text AND a screen-reader copy).
+    // Assert the field LABEL as shown ('Location'), not the column name.
+    script: `let msg
+await waitFor(() => {
+  msg = screen.getAllByRole('alert').find((el) => /mandatory fields are not filled in/i.test(el.textContent))
+  expect(msg).toBeTruthy()
+}, { timeout: 5000 })
+expect(msg).toHaveTextContent('Location')`,
+  })
+})
 ```

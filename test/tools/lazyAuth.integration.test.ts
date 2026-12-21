@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { optionValue } from '../support/argv.js';
 import { assertCalledTimes, assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor, EnsureAuthValidated } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
+import type { EnsureAuthValidated } from '../../src/utils/types.js';
 
 const PROJECT_DIR = tempProjectDir('project');
 
@@ -25,8 +25,6 @@ const { TransformCommand } = await import('../../src/tools/commands/transformCom
 const { ToolsManager } = await import('../../src/tools/toolsManager.js');
 const { SessionManager } = await import('../../src/utils/sessionManager.js');
 
-type ProcessFn = CommandProcessor['process'];
-
 function manager(): InstanceType<typeof ToolsManager> {
   // No MCP server needed: since the v2 swap, ToolsManager only builds the
   // command registry at construction. Registration is a separate registerOn().
@@ -36,20 +34,6 @@ function manager(): InstanceType<typeof ToolsManager> {
 /** ToolsManager's private single-flight auth trigger, as the commands receive it. */
 function ensureAuthOf(toolsManager: InstanceType<typeof ToolsManager>): EnsureAuthValidated {
   return (toolsManager as unknown as { ensureAuthValidated: EnsureAuthValidated }).ensureAuthValidated;
-}
-
-function processor() {
-  return {
-    process: mock.fn<ProcessFn>(async () => ({
-      success: true,
-      output: 'ok',
-      exitCode: 0,
-    })),
-  };
-}
-
-function ensureAuthSpy() {
-  return mock.fn<EnsureAuthValidated>(async () => undefined);
 }
 
 describe('lazy auto-auth', () => {
@@ -94,7 +78,7 @@ describe('lazy auto-auth', () => {
       if (++requests === 2) markBothRequested();
       return pending;
     };
-    const commandProcessor = processor();
+    const commandProcessor = processorFixture();
     const deploy = new InstallCommand(commandProcessor, ensureAuth);
     const transform = new TransformCommand(commandProcessor, ensureAuth);
 

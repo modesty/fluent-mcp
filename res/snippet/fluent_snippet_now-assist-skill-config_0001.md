@@ -1,4 +1,4 @@
-# NowAssist Skill Config API example: incident summarization skill with tools and prompts
+# NowAssist Skill Config API example: Now Assist Panel chat skill where the user types an incident number (string input + lookup tool)
 ```typescript
 import { NowAssistSkillConfig, ScriptInclude } from '@servicenow/sdk/core'
 
@@ -46,13 +46,17 @@ IncidentLookup.prototype = {
 };`,
 })
 
+// A string input plus a lookup tool fits only when the user types the identifier (Now Assist Panel chat).
+// When the caller supplies the record (UI Action on the form, a flow, NAP on a record page), use a
+// glide_record input instead and read its fields as {{incident.number}} - no tool re-fetches it.
 export const summarizeIncidentSkill = NowAssistSkillConfig(
 	{
 		$id: Now.ID['skill_summarize_incident'],
 		name: 'Summarize Incident',
 		shortDescription: 'Generates a concise summary of an incident',
 		description: 'Generates a concise summary of an incident including key details, timeline, and resolution steps',
-		state: 'published',
+		// No state: 'published' - it needs a prompt with promptState 'published' (build error), but prompts stay
+		// 'draft' in code; publish the skill in Skill Builder after testing
 		inputs: [
 			{
 				$id: Now.ID['skill_summarize_incident_number_input'],
@@ -92,7 +96,8 @@ export const summarizeIncidentSkill = NowAssistSkillConfig(
 			roleRestrictions: ['2831a114c611228501d4ea6c309d626d'],
 		},
 		deploymentSettings: {
-			uiAction: { $id: Now.ID['skill_summarize_ui_action'], table: 'incident' },
+			// No uiAction: a UI Action passes the current record only to a glide_record input and reads a
+			// string input from the same-named form field, so 'incident number' would arrive empty
 			nowAssistPanel: {
 				enabled: true,
 				roles: ['now_assist_panel_user'],
@@ -102,6 +107,9 @@ export const summarizeIncidentSkill = NowAssistSkillConfig(
 	{
 		providers: [
 			{
+				// Use the approved provider and model the user picked from the instance query
+				// (nowassist-skills-advanced-guide, "Provider and Model Configuration"); these values are examples.
+				// A provider name the SDK does not map needs providerAPI: { type: 'sys_hub_flow', id: '<provider_implementation>' }.
 				provider: 'Now LLM Service',
 				prompts: [
 					{
@@ -111,7 +119,7 @@ export const summarizeIncidentSkill = NowAssistSkillConfig(
 								$id: Now.ID['skill_summarize_prompt_v1'],
 								model: 'llm_generic_small_v2',
 								temperature: 0.2,
-								promptState: 'published',
+								promptState: 'draft', // always 'draft' in code; add a new version to change a published prompt
 								prompt: (p) =>
 									`Summarize the following incident details concisely:\n\n${p.tool.lookupIncident.output}\n\nProvide a brief summary including: category, priority, current state, and key timeline events.`,
 							},

@@ -52,7 +52,10 @@ Test({ $id: Now.ID['std_values'], name: 'Standard step values' }, (atf) => {
     description: 'Why this step exists', // string, optional
     notes: 'Working notes for maintainers', // string, optional
     timeout: { minutes: 2 }, // Duration { days?, hours?, minutes?, seconds? }, optional - per-step timeout.
-      // An OBJECT, not a string: '00:02:00' is TS2559. Written as '1970-01-01 00:02:00'
+      // An OBJECT, not a string: '00:02:00' is TS2559. Written as '1970-01-01 00:02:00'.
+      // The global Duration() helper works too since SDK v4.15.0 (no import): timeout: Duration({ seconds: 300 })
+      // writes '1970-01-01 00:05:00'. Through SDK v4.14.3 the build silently DROPPED a Duration() timeout (only a
+      // plain object was written), so a step authored that way ran with the default timeout.
     warning: 'Shown on the step form', // string, optional
   })
 })

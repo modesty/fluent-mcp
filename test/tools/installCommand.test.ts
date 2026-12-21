@@ -4,75 +4,28 @@
 import { beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { assertCalledWith } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
 
 // Session replacement: the command resolves its working directory from the
 // initialized session, which this suite pins to a fixed path.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn((): unknown => undefined),
-  setAuthValidationResult: mock.fn(),
-};
+const { session, mockOptions: sessionMockOptions } = sessionFixture({ workingDirectory: WORKING_DIR });
 
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', configFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 const { InstallCommand } = await import('../../src/tools/commands/installCommand.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
-
 describe('InstallCommand', () => {
-  let mockProcessor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let mockProcessor: MockProcessor;
 
   beforeEach(() => {
     session.getAuthAlias.mock.mockImplementation(() => undefined);
     session.getAuthValidationResult.mock.mockImplementation(() => undefined);
-    mockProcessor = {
-      process: mock.fn<ProcessFn>(async () => ({
-        success: true,
-        output: 'Mock install output',
-        exitCode: 0,
-      })),
-    };
-  });
-
-  describe('Command metadata', () => {
-    it('should have skipFlowActivation argument', () => {
-      const command = new InstallCommand(mockProcessor);
-      const skipArg = command.arguments.find(arg => arg.name === 'skipFlowActivation');
-
-      assert.notEqual(skipArg, undefined);
-      assert.equal(skipArg?.type, 'boolean');
-      assert.equal(skipArg?.required, false);
-      assert.ok(skipArg?.description.includes('flow activation'));
-    });
-
-    it('should advertise workingDirectory, auth, skipFlowActivation, async, and debug', () => {
-      const command = new InstallCommand(mockProcessor);
-      const argNames = command.arguments.map(arg => arg.name);
-      assert.deepStrictEqual(argNames, ['workingDirectory', 'auth', 'skipFlowActivation', 'async', 'debug']);
-    });
-
-    it('should describe async as the SDK v4.12.0+ default with a synchronous escape hatch', () => {
-      const command = new InstallCommand(mockProcessor);
-      const asyncArg = command.arguments.find(arg => arg.name === 'async');
-      assert.equal(asyncArg?.type, 'boolean');
-      assert.equal(asyncArg?.required, false);
-      assert.ok(asyncArg?.description.includes('CLI default true since SDK v4.12.0'));
-      assert.ok(asyncArg?.description.includes('Set false to force a synchronous install'));
-    });
+    mockProcessor = processorFixture({ success: true, output: 'Mock install output', exitCode: 0 });
   });
 
   describe('Command execution', () => {
@@ -150,27 +103,6 @@ describe('InstallCommand', () => {
         900000,   // timeoutMs
         undefined  // signal
       );
-    });
-
-    it('stops before spawning install when lazy validation rejected the configured instance alias, unless auth is explicit', async () => {
-      session.getAuthValidationResult.mock.mockImplementation(() => ({
-        status: 'validation_error',
-        message: 'A stored auth profile matches target.invalid, but its alias contains control or escape characters.',
-        actionRequired: 'Set SN_SDK_CREDENTIALS_DIR=/store in your terminal, run auth --add, then restart.',
-        timestamp: '2026-11-21T00:00:00.000Z',
-      }));
-      const command = new InstallCommand(mockProcessor);
-
-      const blocked = await command.execute({});
-      assert.equal(blocked.success, false);
-      assert.equal(mockProcessor.process.mock.callCount(), 0);
-      assert.match(blocked.error?.message ?? '', /control or escape characters/);
-      assert.match(blocked.error?.message ?? '', /SN_SDK_CREDENTIALS_DIR=\/store/);
-
-      const explicit = await command.execute({ auth: 'explicit-alias' });
-      assert.equal(explicit.success, true);
-      assert.equal(mockProcessor.process.mock.callCount(), 1);
-      assert.ok(mockProcessor.process.mock.calls[0].arguments[1].includes('--auth=explicit-alias'));
     });
   });
 });

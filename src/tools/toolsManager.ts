@@ -7,6 +7,7 @@ import { CLIExecutor } from './processors/cliExecutor.js';
 import { CLICmdWriter } from './processors/cliCmdWriter.js';
 import { CLICommand, CommandResult, CommandResultFactory, EnsureAuthValidated } from '../utils/types.js';
 import logger from '../utils/logger.js';
+import { errorMessage } from '../utils/errors.js';
 import {
   GetFluentKnowledgeCommand,
   CheckAuthStatusCommand
@@ -34,12 +35,10 @@ export class ToolsManager {
   private authValidationPromise?: Promise<void>;
   private readonly ensureAuthValidated: EnsureAuthValidated = () => {
     if (!this.authValidationPromise) {
-      this.authValidationPromise = autoValidateAuthIfConfigured(this)
+      this.authValidationPromise = autoValidateAuthIfConfigured(() => this.listAuthProfiles())
         .then(logAuthValidationResult)
         .catch((error) => {
-          logger.warn('Auto-auth validation failed', {
-            error: CommandResultFactory.normalizeError(error).message,
-          });
+          logger.warn('Auto-auth validation failed', { error: errorMessage(error) });
         });
     }
     return this.authValidationPromise;
@@ -135,36 +134,26 @@ export class ToolsManager {
         // Propagate MCP client cancellation: aborting `tools/call` fires this
         // signal, which threads down to the spawned child so it is killed (P0.3).
         const signal = ctx.mcpReq.signal;
+        let result: CommandResult;
         try {
-          const result = await command.execute(args, signal);
-
-          // Format the output: clean on success, concise error context on failure
-          const formattedOutput = this.formatResult({
-            success: result.success,
-            output: result.output,
-            exitCode: result.exitCode,
-            error: result.error?.message
-          });
-
-          return {
-            content: [{ type: 'text' as const, text: formattedOutput }],
-            // structuredContent is only valid on success (the SDK skips validation on errors);
-            // omit it on failure so tools with an outputSchema don't fail output validation.
-            ...(result.success && result.structuredContent && { structuredContent: result.structuredContent }),
-            isError: !result.success
-          };
+          result = await command.execute(args, signal);
         } catch (error) {
-          // A throw from validateArgs() or execution is a failed result like a
-          // command-layer rejection (exit 1), so every failure has one shape.
-          const failed = CommandResultFactory.fromError(error);
-          logger.error(`Tool '${command.name}' execution failed`, failed.error);
-          return {
-            content: [{ type: 'text' as const, text: this.formatResult({ ...failed, error: failed.error?.message }) }],
-            isError: true
-          };
+          // A throw from execution is a failed result like a command-layer
+          // rejection (exit 1), so every failure has one shape.
+          result = CommandResultFactory.fromError(error);
+          logger.error(`Tool '${command.name}' execution failed`, result.error);
         } finally {
           endProgress();
         }
+
+        return {
+          // Clean output on success, concise error context on failure.
+          content: [{ type: 'text' as const, text: this.formatResult({ ...result, error: result.error?.message }) }],
+          // structuredContent is only valid on success (the SDK skips validation on errors);
+          // omit it on failure so tools with an outputSchema don't fail output validation.
+          ...(result.success && result.structuredContent && { structuredContent: result.structuredContent }),
+          isError: !result.success
+        };
       }
     );
   }
@@ -232,12 +221,13 @@ export class ToolsManager {
   }
 
   /**
-   * List the CLI's stored auth profiles (`now-sdk auth --list`) with the shared
-   * executor, for lazy auth validation. Read-only: the server never adds,
+   * List the CLI's stored auth profiles through the SDK's credential API
+   * (`AuthCommand`, `LIST_PROFILES_SCRIPT`) with the shared executor, for lazy
+   * auth validation. Read-only: the server never adds,
    * deletes or selects a profile (see `AuthCommand`). Not exposed to MCP
    * clients; the matching alias is stored in the session for all SDK commands.
    */
   async listAuthProfiles(): Promise<CommandResult> {
-    return new AuthCommand(this.cliExecutor).execute();
+    return new AuthCommand(this.cliExecutor).execute({});
   }
 }

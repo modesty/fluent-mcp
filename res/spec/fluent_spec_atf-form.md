@@ -23,6 +23,9 @@ atf.form.openExistingRecord({ // all props are mandatory
 atf.form.submitForm({ // all props are mandatory
   $id: Now.ID['submit_form_step'], // string | guid, mandatory
   assert: '', // '' | 'form_submitted_to_server' | 'form_submission_canceled_in_browser'
+    // 'form_submission_canceled_in_browser' proves only that the submit was BLOCKED, not why or which message showed.
+    // To assert the message, follow this step directly with an atf.uiTestScript.runTest step that does not navigate
+    // (see the atf-ui-test-script spec, "Checking the message after a blocked submit").
   formUI: 'standard_ui', // 'standard_ui' | 'service_operations_workspace' | 'asset_workspace' | 'cmdb_workspace'
 }): { table: string; record_id: string }; // snake_case OUTPUT: submitted.record_id
 

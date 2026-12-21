@@ -36,6 +36,26 @@ describe('Logger stderr pipeline', () => {
     assert.ok(line.includes('"code":42'));
   });
 
+  it('writes each entry as one exact line: timestamp, level, message, JSON context', (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 2, 3, 4, 5, 6) });
+    const stderr = captureStderr(t);
+    const logger = new Logger();
+    const failure = new TypeError('boom');
+    failure.stack = 'TypeError: boom\n    at here';
+
+    logger.warn('plain');
+    logger.info('with context', { code: 42, nested: { ok: true } });
+    logger.error('command failed', failure, { tool: 'build_fluent_app' });
+    logger.error('no error object');
+
+    assert.deepEqual(stderr, [
+      '[2026-01-02T03:04:05.006Z] [WARNING]: plain {}\n',
+      '[2026-01-02T03:04:05.006Z] [INFO]: with context {"code":42,"nested":{"ok":true}}\n',
+      '[2026-01-02T03:04:05.006Z] [ERROR]: command failed {"tool":"build_fluent_app","error":{"message":"boom","name":"TypeError","stack":"TypeError: boom\\n    at here"}}\n',
+      '[2026-01-02T03:04:05.006Z] [ERROR]: no error object {}\n',
+    ]);
+  });
+
   it('honors the configured minimum level', (t) => {
     const stderr = captureStderr(t);
     const logger = new Logger();
@@ -64,6 +84,21 @@ describe('Logger stderr pipeline', () => {
       { name: 'TypeError', message: 'boom' }
     );
     assert.ok(String(context.error.stack).startsWith('TypeError: boom'));
+  });
+
+  // An unhandled rejection's reason, or anything a caller caught, can be any value.
+  it('logs a thrown non-Error value as an Error with its string', (t) => {
+    const stderr = captureStderr(t);
+
+    new Logger().error('rejected', 'plain reason');
+
+    const line = String(stderr[0]);
+    const context = JSON.parse(line.slice(line.indexOf('{')));
+    assert.deepEqual(
+      { name: context.error.name, message: context.error.message },
+      { name: 'Error', message: 'plain reason' }
+    );
+    assert.ok(String(context.error.stack).startsWith('Error: plain reason'));
   });
 });
 

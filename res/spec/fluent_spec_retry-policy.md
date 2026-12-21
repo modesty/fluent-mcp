@@ -18,6 +18,8 @@ RetryPolicy({
    // not valid for other strategies. Must not exceed 86400 (24 hours)
  condition: '', // string, optional (default '') - encoded query deciding when to retry after a failure. ONLY valid with 'http_retry_conditions'
    // e.g. 'status_codeIN429,500,502,503,504' or 'status_code=429^ORstatus_codeBETWEEN500@599'
+   // Build-time check: every field the condition references must be in `restrictTo` (or the default set when restrictTo is omitted/empty),
+   // else a build error. ^OR, ^NQ (new query) and a trailing ^EQ are accepted; through SDK v4.14.3 ^NQ and ^EQ raised false errors.
  restrictTo: ['http_method', 'status_code', 'error', 'response_body', 'response_headers'], // string[], optional - fields evaluated in `condition`.
    // Omit to use the platform default set; pass [] to explicitly clear all fields (no field evaluation)
  protectionPolicy: 'read', // 'read' | 'protected', optional - 'read' allows viewing but blocks edits; 'protected' hides and locks; undefined = full customization
@@ -29,5 +31,5 @@ RetryPolicy({
 //   - 'retry_after' with a non-HTTP connectionType           -> TypeScript error
 //   - `maxElapsedTime` with a non-'retry_after' strategy     -> TypeScript error
 //   - `condition` with a JDBC/SFTP connectionType            -> TypeScript error
-// Runtime (build-time): `maxElapsedTime` > 86400 -> error.
+// Runtime (build-time): `maxElapsedTime` > 86400 -> error; a `condition` field not in `restrictTo` -> error.
 ```

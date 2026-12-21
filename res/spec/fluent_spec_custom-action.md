@@ -12,20 +12,42 @@ Action(
   {
     $id: '',                  // string | number | ExplicitKey<string>, mandatory
     name: '',                 // string, mandatory — display name of the action
+    internalName: '',         // string, optional — snake_case internal_name; derived from `name` if omitted
+    annotation: '',           // string, optional — default annotation when the action is used in a flow
     description: '',          // string, optional — human-readable description
     category: '',             // string, optional — category for grouping in flow designer
-    access: 'public',         // 'public' | 'private', optional — controls cross-scope visibility
+    access: 'public',         // 'public' | 'package_private', optional (default 'public') — cross-scope visibility.
+      // CORRECTION: the scope-private value is 'package_private'; 'private' (shown here before) is a TS2322 error
     protectionPolicy: '',     // 'read' | '', optional (SDK v4.7.0+) — if 'read', the action body is read-protected in the runtime (default: '')
-    inputs: {                 // Record<string, Column>, optional — typed input parameter definitions
+    inputs: {                 // Record<string, Column>, MANDATORY — typed input definitions; pass {} for none.
+      // CORRECTION: omitting `inputs` or `outputs` is a TS2345 error (this spec said optional before)
       // e.g. incidentRef: ReferenceColumn({ label: 'Incident', referenceTable: 'incident', mandatory: true }),
       // e.g. reason: StringColumn({ label: 'Reason', mandatory: true }),
+      // (SDK v4.15.0 build fix) a ListColumn input/output now writes its referenceTable (reference=<table>)
     },
-    outputs: {                // Record<string, Column>, optional — typed output parameter definitions
+    outputs: {                // Record<string, Column>, MANDATORY — typed output definitions; pass {} for none
       // e.g. success: BooleanColumn({ label: 'Success' }),
     },
+    // ── PUBLISH STATE — TRANSFORM-GENERATED (SDK v4.15.0+). NEVER hand-write these on an action you author. ──
+    //   status?: 'draft' | 'published'  — stored in the record's `state` field (the DSL calls it `status`)
+    //   masterSnapshot?: string          — snapshot sys_id. Declared before 4.15.0 but IGNORED by those builds
+    //                                      (and never emitted by their transform); 4.15.0 builds it
+    // Build-verified result on sys_hub_action_type_definition:
+    //   no masterSnapshot                       → active=false, state=draft; `status` is IGNORED
+    //   masterSnapshot + status: 'published'    → active=true, state=published
+    //   masterSnapshot, status omitted/'draft'  → active=true, state=draft
+    //   With a masterSnapshot the build also writes the snapshot record (sys_id = masterSnapshot) from the current
+    //   source (master=true, active=false, state=draft) and points master_snapshot/latest_snapshot at it.
+    // To edit a transformed published action: remove `status` (or set 'draft'), keep `masterSnapshot` as emitted,
+    // then re-publish it on the instance. There is NO `active` property on Action() (TS2353; Flow() only).
   },
   (params) => {
-    // Action body — sequential `wfa.actionStep()` calls.
+    // Action body — sequential `wfa.actionStep()` calls. No flow logic and no nested custom actions.
+    // wfa.actionStep()'s first argument must be a built-in step: actionStep.<key>, or the step's DISPLAY name as a
+    // string ('Log' builds; the key string 'log' is "Unknown built-in step type").
+    // Passing another Action() is a build error (TS213 + TS2769), and so is a step sys_id or a non-built-in name
+    // ("Unknown built-in step type"). CORRECTION (docs, SDK v4.15.0): the "sys_id fallback" the 4.14.x docs
+    // described never built — the same error existed in 4.14.3; the docs now say there is no fallback.
     // Each step's return value can be passed to downstream steps via `wfa.dataPill()`.
     // params.inputs is typed from the inputs config above.
 

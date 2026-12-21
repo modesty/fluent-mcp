@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { ResourceCatalog } from '../../res/resourceCatalog.js';
 import { ServiceNowMetadataType } from '../../types.js';
-import { assertArguments, buildInputZodSchema } from '../toolSchema.js';
+import { validateCommandArgs } from '../toolSchema.js';
 import {
   CLICommand,
   CommandArgument,
@@ -17,7 +17,7 @@ import {
 import { SessionManager } from '../../utils/sessionManager.js';
 import logger from '../../utils/logger.js';
 
-/** The one knowledge tool's name, for the pointers in prompts and instructions. */
+/** The one knowledge tool's name, for the pointers in its own messages and in prompts. */
 export const KNOWLEDGE_TOOL_NAME = 'get_fluent_knowledge';
 
 /** What each kind holds, with its article, for messages. */
@@ -82,14 +82,11 @@ export class GetFluentKnowledgeCommand implements CLICommand {
     },
   ];
 
-  private inputSchema?: z.ZodType;
-
   constructor(private readonly resourceCatalog: ResourceCatalog = new ResourceCatalog()) {}
 
   async execute(args: Record<string, unknown>): Promise<CommandResult> {
     try {
-      this.inputSchema ??= buildInputZodSchema(this.arguments);
-      assertArguments(this.name, this.inputSchema, args);
+      validateCommandArgs(this, args);
       const kind = args.kind as ResourceType;
       const metadataType = (args.metadataType ?? undefined) as string | undefined;
       // An empty id is the "not provided" some clients send, like null.
@@ -107,7 +104,7 @@ export class GetFluentKnowledgeCommand implements CLICommand {
         ? await this.readSnippet(metadataType, snippetId)
         : await this.read(kind, metadataType);
     } catch (error) {
-      logger.error(`Error executing ${this.name}`, CommandResultFactory.normalizeError(error));
+      logger.error(`Error executing ${this.name}`, error);
       return CommandResultFactory.fromError(error);
     }
   }
@@ -121,7 +118,7 @@ export class GetFluentKnowledgeCommand implements CLICommand {
     const output =
       `Available Fluent metadata types with ${KIND_LABEL[kind]} (${types.length}):\n${types.join('\n')}\n\n` +
       `Call ${KNOWLEDGE_TOOL_NAME} with kind '${kind}' and a metadataType to read one.`;
-    return CommandResultFactory.success(output, 0, { content: output, resourceType: kind, availableTypes: types });
+    return CommandResultFactory.success(output, { content: output, resourceType: kind, availableTypes: types });
   }
 
   private async read(kind: ResourceType, metadataType: string): Promise<CommandResult> {
@@ -132,7 +129,7 @@ export class GetFluentKnowledgeCommand implements CLICommand {
         `Call ${KNOWLEDGE_TOOL_NAME} with only kind '${kind}' to list the types that have one.`
       );
     }
-    return CommandResultFactory.success(result.content, 0, { content: result.content, resourceType: kind, metadataType });
+    return CommandResultFactory.success(result.content, { content: result.content, resourceType: kind, metadataType });
   }
 
   /**
@@ -162,7 +159,7 @@ export class GetFluentKnowledgeCommand implements CLICommand {
     }
     const others = snippetId === undefined ? snippetIds.slice(1) : [];
     const additionalInfo = others.length > 0 ? `\n\nAdditional snippets available: ${others.join(', ')}` : '';
-    return CommandResultFactory.success(result.content + additionalInfo, 0, {
+    return CommandResultFactory.success(result.content + additionalInfo, {
       content: result.content,
       resourceType: ResourceType.SNIPPET,
       metadataType,
@@ -212,14 +209,10 @@ export class CheckAuthStatusCommand implements CLICommand {
         message: 'Auth validation completed without a cached result.',
         timestamp: new Date().toISOString(),
       };
-      return CommandResultFactory.success(JSON.stringify(unknownStatus, null, 2), 0, unknownStatus);
+      return CommandResultFactory.success(JSON.stringify(unknownStatus, null, 2), unknownStatus);
     }
 
     // Return the auth result as formatted JSON plus structured content
-    return CommandResultFactory.success(
-      JSON.stringify(authResult, null, 2),
-      0,
-      { ...authResult }
-    );
+    return CommandResultFactory.success(JSON.stringify(authResult, null, 2), { ...authResult });
   }
 }

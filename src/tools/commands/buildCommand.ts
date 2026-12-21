@@ -23,15 +23,12 @@ export class BuildCommand extends SessionAwareCLICommand {
     DEBUG_ARGUMENT
   ];
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     // `--sourceMap` has no CLI default (the now.config.json value applies), so an
     // explicit false must be sent as the yargs negation to override a true config.
-    return this.executeSdkCommand(
-      'build',
-      args,
-      { sourceMap: { flag: '--sourceMap', negatable: true } },
-      [],
-      signal
-    );
+    return this.executeSdkCommand(args, {
+      subcommand: 'build',
+      flags: { sourceMap: { flag: '--sourceMap', negatable: true } },
+    }, signal);
   }
 }

@@ -18,9 +18,7 @@ export class DependenciesCommand extends SessionAwareCLICommand {
     DEBUG_ARGUMENT
   ];
 
-  async execute(args: Record<string, unknown>): Promise<CommandResult> {
-    return this.executeSdkCommand('dependencies', args, {
-      auth: '--auth',
-    });
+  protected async run(args: Record<string, unknown>): Promise<CommandResult> {
+    return this.executeSdkCommand(args, { subcommand: 'dependencies', flags: { auth: '--auth' } });
   }
 }
