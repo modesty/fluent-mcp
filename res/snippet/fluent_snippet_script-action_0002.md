@@ -12,7 +12,7 @@ ScriptAction({
             incidentGR.work_notes = 'Event processed: ' + event.name + ' with parameter: ' + event.parm1;
             incidentGR.update();
         }
-    }`,
+    `,
     active: true,
     description: 'Updates the work notes of an incident when the incident.custom.update event is fired.',
     order: 200,

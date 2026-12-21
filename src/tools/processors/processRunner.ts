@@ -39,10 +39,17 @@ export function resolveWindowsTaskkillPath(env: Record<string, string | undefine
 }
 
 /** Minimal result shape returned by `spawnSync` for `taskkill.exe`. */
-export interface TaskkillOutcome {
+interface TaskkillOutcome {
   error?: Error;
   status: number | null;
 }
+
+/** Runs `taskkill.exe`; injectable so tests can simulate Windows outcomes. */
+type RunTaskkill = (
+  command: string,
+  args: string[],
+  options: { stdio: 'ignore'; windowsHide: true; timeout: number }
+) => TaskkillOutcome;
 
 /**
  * Terminate a Windows process tree via the trusted `taskkill.exe`, bounded by
@@ -52,11 +59,7 @@ export interface TaskkillOutcome {
 export function killWindowsProcessTree(
   pid: number,
   fallbackKill: () => boolean,
-  runTaskkill: (
-    command: string,
-    args: string[],
-    options: { stdio: 'ignore'; windowsHide: true; timeout: number }
-  ) => TaskkillOutcome = (cmd, args, opts) => spawnSync(cmd, args, opts),
+  runTaskkill: RunTaskkill = (cmd, args, opts) => spawnSync(cmd, args, opts),
   env: Record<string, string | undefined> = process.env
 ): TreeTerminationOutcome {
   const res = runTaskkill(
@@ -76,7 +79,7 @@ function signalLeader(kill: () => boolean): TreeTerminationOutcome {
   }
 }
 
-export type TreeTerminationOutcome =
+type TreeTerminationOutcome =
   | 'terminated' | 'leader_only' | 'skipped_leader_exited' | 'group_gone' | 'not_started' | 'failed';
 
 const terminationNotes: Record<TreeTerminationOutcome, string> = {
@@ -89,13 +92,9 @@ const terminationNotes: Record<TreeTerminationOutcome, string> = {
 };
 
 /** Optional platform/DI overrides for {@link killProcessTree} (used in cross-platform tests). */
-export interface KillProcessTreeOptions {
+interface KillProcessTreeOptions {
   platform?: typeof process.platform;
-  runTaskkill?: (
-    command: string,
-    args: string[],
-    options: { stdio: 'ignore'; windowsHide: true; timeout: number }
-  ) => TaskkillOutcome;
+  runTaskkill?: RunTaskkill;
   env?: Record<string, string | undefined>;
 }
 
@@ -201,6 +200,17 @@ function exitCodeForSignal(signal: ProcessSignal | null): number {
   return typeof signalNumber === 'number' ? 128 + signalNumber : 1;
 }
 
+/** Test/DI options for {@link NodeProcessRunner}. */
+interface NodeProcessRunnerOptions {
+  defaultTimeoutMs?: number;
+  overrideTimeoutMs?: number;
+  maxOutputChars?: number;
+  /** Grace window (ms) to wait for child stdio to close after failed or skipped tree termination. */
+  failedTreeKillCloseGraceMs?: number;
+  /** Process-tree termination hook. */
+  terminateTree?: (child: ChildProcess, signal: ProcessSignal) => TreeTerminationOutcome;
+}
+
 /**
  * Spawns child processes to execute CLI commands.
  *
@@ -214,17 +224,6 @@ function exitCodeForSignal(signal: ProcessSignal | null): number {
  *   long-running command (P0.3),
  * - bounded stdout/stderr retention to protect memory and token budget (P0.4).
  */
-/** Test/DI options for {@link NodeProcessRunner}. */
-export interface NodeProcessRunnerOptions {
-  defaultTimeoutMs?: number;
-  overrideTimeoutMs?: number;
-  maxOutputChars?: number;
-  /** Grace window (ms) to wait for child stdio to close after failed or skipped tree termination. */
-  failedTreeKillCloseGraceMs?: number;
-  /** Process-tree termination hook. */
-  terminateTree?: (child: ChildProcess, signal: ProcessSignal) => TreeTerminationOutcome;
-}
-
 export class NodeProcessRunner implements ProcessRunner {
   private readonly defaultTimeoutMs: number;
   private readonly overrideTimeoutMs?: number;
@@ -394,14 +393,9 @@ export class NodeProcessRunner implements ProcessRunner {
         reject(error);
       };
 
-      // Propagate client cancellation (P0.3). Handle an already-aborted signal too.
-      if (signal) {
-        if (signal.aborted) {
-          onAbort();
-        } else {
-          signal.addEventListener('abort', onAbort);
-        }
-      }
+      // Propagate client cancellation (P0.3). An already-aborted signal returned
+      // above, and nothing since has yielded to the event loop.
+      signal?.addEventListener('abort', onAbort);
 
       child.once('exit', () => {
         // On POSIX, a descendant that inherited stdout/stderr keeps `close`

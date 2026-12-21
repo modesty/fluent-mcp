@@ -1,5 +1,5 @@
 /**
- * Tests for the `download` / `transform` instance waits: `--timeout` (SDK
+ * Tests for the `download` / `transform` / `move` instance waits: `--timeout` (SDK
  * v4.13.0) and `--connect-timeout` (SDK v4.14.3). Covers the shared
  * `timeoutSeconds` / `connectTimeoutSeconds` arguments, their validation, and
  * the runner timeout they extend so the runner never kills the child before
@@ -14,7 +14,8 @@ import path from 'node:path';
 import { beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasOption, optionValue } from '../support/argv.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
+import { configFixture, loggerFixture, sdkCliFixture, sessionFixture, tempProjectDir } from '../support/fixtures.js';
+import { assertFailed } from '../support/results.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
 
@@ -24,19 +25,9 @@ mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
 
 // Session manager stub: a fixed working directory and no auth
 // alias (the cases here pass `auth` explicitly).
-const sessionInstance = {
-  getWorkingDirectory: mock.fn(() => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn((): unknown => undefined),
-  setAuthValidationResult: mock.fn(),
-};
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => sessionInstance } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionFixture({ workingDirectory: WORKING_DIR }).mockOptions);
 
-const { DownloadCommand, TransformCommand } = await import('../../src/tools/commands/index.js');
+const { DownloadCommand, MoveCommand, TransformCommand } = await import('../../src/tools/commands/index.js');
 const { CONNECT_TIMEOUT_ARGUMENT, RESPONSE_TIMEOUT_ARGUMENT, runnerTimeoutForResponseTimeout } = await import(
   '../../src/tools/commands/responseTimeout.js'
 );
@@ -101,13 +92,21 @@ describe('instance waits (SDK v4.13.0 --timeout, v4.14.3 --connect-timeout)', ()
     });
   });
 
+  // Each case's mock prints what a successful run of that CLI command prints:
+  // the move tool reads its outcome from the CLI's report (moveOutcome).
   const commandCases = [
-    ['DownloadCommand', (p: any) => new DownloadCommand(p), { directory: 'my-app' }, 'download'],
-    ['TransformCommand', (p: any) => new TransformCommand(p), {}, 'transform'],
+    ['DownloadCommand', (p: any) => new DownloadCommand(p), { directory: 'my-app' }, 'download', 'ok'],
+    ['TransformCommand', (p: any) => new TransformCommand(p), {}, 'transform', 'ok'],
+    ['MoveCommand', (p: any) => new MoveCommand(p), { sysIds: 'a'.repeat(32) }, 'move',
+      '[now-sdk] Successfully moved 1 file(s) to app\n'],
   ] as const;
 
-  for (const [_name, create, baseArgs, subcommand] of commandCases) {
+  for (const [_name, create, baseArgs, subcommand, output] of commandCases) {
     describe(_name, () => {
+      beforeEach(() => {
+        mockProcessor = { process: mock.fn(async () => ({ success: true, output, exitCode: 0 })) };
+      });
+
       it('targets a CLI that declares --connect-timeout', () => {
         const cli = path.resolve('node_modules/@servicenow/sdk/bin/index.js');
         const help = execFileSync(process.execPath, [cli, subcommand, '--help'], { encoding: 'utf8' });
@@ -133,8 +132,8 @@ describe('instance waits (SDK v4.13.0 --timeout, v4.14.3 --connect-timeout)', ()
       for (const value of [0, -5, 1.5]) {
         it(`rejects a non-positive-integer connectTimeoutSeconds (${value}) before spawning`, async () => {
           const command = create(mockProcessor);
-          await assert.rejects(
-            command.execute({ ...baseArgs, auth: 'dev', connectTimeoutSeconds: value }),
+          assertFailed(
+            await command.execute({ ...baseArgs, auth: 'dev', connectTimeoutSeconds: value }),
             /Argument 'connectTimeoutSeconds' must be a positive integer/
           );
           assert.equal(mockProcessor.process.mock.callCount(), 0);
@@ -159,8 +158,8 @@ describe('instance waits (SDK v4.13.0 --timeout, v4.14.3 --connect-timeout)', ()
       for (const value of [0, -5, 1.5]) {
         it(`rejects a non-positive-integer timeoutSeconds (${value}) before spawning`, async () => {
           const command = create(mockProcessor);
-          await assert.rejects(
-            command.execute({ ...baseArgs, auth: 'dev', timeoutSeconds: value }),
+          assertFailed(
+            await command.execute({ ...baseArgs, auth: 'dev', timeoutSeconds: value }),
             /Argument 'timeoutSeconds' must be a positive integer/
           );
           assert.equal(mockProcessor.process.mock.callCount(), 0);

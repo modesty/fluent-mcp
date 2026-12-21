@@ -65,6 +65,20 @@ const SUB_TYPES = (Object.values(ServiceNowMetadataType) as string[])
   .filter((t) => t.startsWith('atf-'))
   .sort();
 
+/** Index rows of each parent: spec `| \`atf-x\` | …`, instruct `| … | \`atf-x\` |`, snippet `//   atf-x   atf.y.*`. */
+const SPEC_INDEX_ROW = /^\|\s*`(atf-[a-z0-9-]+)`\s*\|/gm;
+const INSTRUCT_INDEX_ROW = /^\|.*\|\s*`(atf-[a-z0-9-]+)`\s*\|\s*$/gm;
+const SNIPPET_INDEX_ROW = /^\/\/\s+(atf-[a-z0-9-]+)\s/gm;
+
+/** The index a parent's rows list equals the atf-* enum members, and each listed type has a spec. */
+const assertIndexListsSubTypes = (doc: string, row: RegExp): void => {
+  const indexed = [...new Set([...doc.matchAll(row)].map((m) => m[1]!))].sort();
+  assert.deepEqual(indexed, SUB_TYPES);
+  for (const t of indexed) {
+    assert.ok(fs.existsSync(path.join(RES, 'spec', `fluent_spec_${t}.md`)), `index points at ${t}, which has no spec`);
+  }
+};
+
 describe('`atf` parent metadata type', () => {
   it('fronts exactly 18 atf-* step sub-types', () => {
     assert.equal(SUB_TYPES.length, 18);
@@ -113,6 +127,24 @@ describe('`atf` parent metadata type', () => {
     it('the whole-token check is not satisfied by a longer sub-type name (negative control)', () => {
       assert.throws(() => assertNamesType('see `atf-form-action` only', 'atf-form'));
       assert.doesNotThrow(() => assertNamesType('see `atf-form` here', 'atf-form'));
+    });
+
+    // The reverse direction: an index row may only point at a real sub-type, one
+    // that has a spec. Together with the rows above, each index equals the enum.
+    const indexes = [
+      { kind: 'spec', doc: parentSpec, row: SPEC_INDEX_ROW },
+      { kind: 'instruct', doc: parentInstruct, row: INSTRUCT_INDEX_ROW },
+      { kind: 'snippet', doc: parentSnippet, row: SNIPPET_INDEX_ROW },
+    ];
+    for (const { kind, doc, row } of indexes) {
+      it(`parent ${kind} index rows list exactly the atf-* enum members, each with a spec`, () => {
+        assertIndexListsSubTypes(doc, row);
+      });
+    }
+
+    it('an index row for an unknown type, or a missing row, fails the index check (negative control)', () => {
+      assert.throws(() => assertIndexListsSubTypes(`${parentSpec}\n| \`atf-bogus\` | \`atf.bogus\` | x | y |`, SPEC_INDEX_ROW));
+      assert.throws(() => assertIndexListsSubTypes(parentSpec.replace(/^\| `atf-list` \|.*$/m, ''), SPEC_INDEX_ROW));
     });
   });
 

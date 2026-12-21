@@ -1,10 +1,9 @@
 import { CommandArgument, CommandResult, CommandResultFactory } from '../../utils/types.js';
-import { AUTH_ARGUMENT, SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT } from './sessionAwareCommand.js';
-import { cliOption } from './cliArgv.js';
+import { AUTH_ARGUMENT, SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT, machineOutputOptions } from './sessionAwareCommand.js';
 import { getProjectRootPath } from '../../config.js';
-import { CLI_OUTPUT_FORMATS, POSITIVE_INTEGER_DOMAIN, SELECT_PATH_DOMAIN, SYS_ID_DOMAIN } from './argValidation.js';
+import { OUTPUT_ARGUMENT, SYS_ID_DOMAIN, selectArgument } from './argValidation.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
-import { runnerTimeoutForWaitMs } from './responseTimeout.js';
+import { POLL_TIMEOUT_ARGUMENT, pollingRunnerTimeout } from './responseTimeout.js';
 
 /**
  * App-repo actions exposed by `now-sdk cicd`: the `action` argument's choices,
@@ -85,28 +84,12 @@ export class CicdAppCommand extends SessionAwareCLICommand {
       required: false,
       description: 'Wait for the operation to complete, polling progress (CLI default true). Set false to return immediately after dispatch with the progress id.',
     },
-    {
-      name: 'pollTimeout',
-      type: 'number',
-      required: false,
-      domain: POSITIVE_INTEGER_DOMAIN,
-      description: 'Milliseconds to poll for completion before giving up. CLI default 900000 (15 minutes). Raising it also extends this tool\'s own process timeout.',
-    },
+    POLL_TIMEOUT_ARGUMENT,
     AUTH_ARGUMENT,
-    {
-      name: 'output',
-      type: 'string',
-      required: false,
-      domain: { kind: 'choices', values: CLI_OUTPUT_FORMATS },
-      description: `Output format: ${CLI_OUTPUT_FORMATS.map((f) => `"${f}"`).join(' or ')}. Defaults to "json" (machine-readable envelope).`,
-    },
-    {
-      name: 'select',
-      type: 'string',
-      required: false,
-      domain: SELECT_PATH_DOMAIN,
-      description: 'Dot/bracket path to extract from the JSON envelope `{ ok, result, progress?, interpretedResult? }` (e.g. "result.links.progress.id" or "progress.status"). An unresolved path yields null. Applied by this tool to a successful (ok: true) envelope only; on a failure the full envelope is returned so the error stays visible (the CLI\'s own --select would print only null).',
-    },
+    OUTPUT_ARGUMENT,
+    selectArgument(
+      'Dot/bracket path to extract from the JSON envelope `{ ok, result, progress?, interpretedResult? }` (e.g. "result.links.progress.id" or "progress.status"). An unresolved path yields null.'
+    ),
     DEBUG_ARGUMENT,
   ];
 
@@ -147,17 +130,10 @@ export class CicdAppCommand extends SessionAwareCLICommand {
   }
 
   protected resolveTimeoutMs(args: Record<string, unknown>): number {
-    // With wait: false the SDK returns after dispatch without polling and ignores pollTimeout.
-    return args.wait === false ? this.timeoutMs : runnerTimeoutForWaitMs(this.timeoutMs, args.pollTimeout);
+    return pollingRunnerTimeout(this.timeoutMs, args);
   }
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    try {
-      this.validateArgs(args);
-    } catch (error) {
-      return CommandResultFactory.fromError(error);
-    }
-
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     const action = args.action as AppAction;
 
     // The CLI defaults `--app-sys-id`/`--app-version` from the project it is run
@@ -187,10 +163,9 @@ export class CicdAppCommand extends SessionAwareCLICommand {
       }
     }
 
-    return this.executeSdkCommand(
-      ['cicd', action],
-      args,
-      {
+    return this.executeSdkCommand(args, {
+      subcommand: ['cicd', action],
+      flags: {
         scope: '--scope',
         appSysId: '--app-sys-id',
         appVersion: '--app-version',
@@ -201,15 +176,9 @@ export class CicdAppCommand extends SessionAwareCLICommand {
         pollTimeout: '--poll-timeout',
         auth: '--auth',
       },
-      [],
-      signal,
-      {
-        fixedFlags: [cliOption('--output', typeof args.output === 'string' ? args.output : 'json')],
-        requireAuth: true,
-        cwd: workingDirectory ?? getProjectRootPath(),
-        envelope: { select: args.select, raw: args.output === 'raw' },
-        validated: true,
-      }
-    );
+      ...machineOutputOptions(args),
+      requireAuth: true,
+      cwd: workingDirectory ?? getProjectRootPath(),
+    }, signal);
   }
 }

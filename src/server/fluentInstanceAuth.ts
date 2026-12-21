@@ -1,10 +1,11 @@
 import logger from '../utils/logger.js';
-import type { ToolsManager } from '../tools/toolsManager.js';
 import { SessionManager } from '../utils/sessionManager.js';
-import { CommandResult, CommandResultFactory } from '../utils/types.js';
+import { CommandResult } from '../utils/types.js';
+import { errorMessage } from '../utils/errors.js';
 import { AuthValidationResult } from '../types.js';
 import { AuthProfile, parseAuthProfiles } from '../tools/commands/authCommand.js';
 import { cliErrorMessage } from '../utils/cliError.js';
+import { CONTROL_CHARACTERS } from '../tools/toolSchema.js';
 import {
   credentialStoreRecoveryGuidance,
   resolveCredentialsDir,
@@ -16,6 +17,12 @@ import {
  * Only the allow-listed fields are included, so credentials can never leak
  * through an auth result.
  */
+/**
+ * Reads the CLI profile store (`AuthCommand` via `ToolsManager.listAuthProfiles`). Validation
+ * takes the reader as a function, so it depends on nothing in the tools layer but its output.
+ */
+export type ListAuthProfiles = () => Promise<CommandResult>;
+
 export function logAuthValidationResult(result: AuthValidationResult): void {
   const context: Record<string, unknown> = {
     status: result.status,
@@ -69,7 +76,7 @@ export function logAuthValidationResult(result: AuthValidationResult): void {
  *
  * @returns AuthValidationResult with structured auth status, also stored in the session
  */
-export async function autoValidateAuthIfConfigured(toolsManager: ToolsManager): Promise<AuthValidationResult> {
+export async function autoValidateAuthIfConfigured(listAuthProfiles: ListAuthProfiles): Promise<AuthValidationResult> {
   const instUrl = process.env.SN_INSTANCE_URL?.trim();
   const authType = process.env.SN_AUTH_TYPE?.trim() || 'oauth';
   const sessionManager = SessionManager.getInstance();
@@ -94,7 +101,7 @@ export async function autoValidateAuthIfConfigured(toolsManager: ToolsManager): 
   const host = extractHostname(instUrl);
 
   try {
-    const listRes = await toolsManager.listAuthProfiles();
+    const listRes = await listAuthProfiles();
     if (listRes.exitCode !== 0) {
       // The reader exits 0 even with no profiles, so a non-zero exit means the
       // profile store itself could not be read — e.g. the SDK v4.14.0+ encrypted
@@ -171,28 +178,24 @@ export async function autoValidateAuthIfConfigured(toolsManager: ToolsManager): 
   } catch (error) {
     const alias = deriveAliasFromInstance(instUrl);
     const authCommand = buildAuthCommand(instUrl, authType, alias);
-    const errorMessage = CommandResultFactory.normalizeError(error).message;
+    const message = errorMessage(error);
 
-    logger.warn('Auto-auth failed to validate', { error: errorMessage });
+    logger.warn('Auto-auth failed to validate', { error: message });
 
     return createResult({
       status: 'validation_error',
       host,
       authType,
-      message: `Auth validation failed: ${errorMessage}`,
+      message: `Auth validation failed: ${message}`,
       actionRequired: authCommand,
       timestamp,
     });
   }
 }
 
-/** Control characters (including ESC), which the `auth` argument contract excludes. */
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS = /[\x00-\x1F\x7F]/;
-
 /** True for an alias that can be passed as `--auth` and shown in a message. */
 function isPlainAlias(alias: string): boolean {
-  return alias.length > 0 && !CONTROL_CHARS.test(alias);
+  return alias.length > 0 && !CONTROL_CHARACTERS.test(alias);
 }
 
 /** What the validation that found no usable matching profile knows. */

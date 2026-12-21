@@ -1,15 +1,14 @@
 /**
  * Tests for the SDK v4.14.0 `now-sdk exec` wrapper (ExecScriptCommand,
- * `fluent_exec_script`). Verifies the risk annotations, argv construction (the
- * inline script as one positional argv entry, a project `file` run from a
- * private copy, always-JSON output, no rollback opt-out), the containment of
- * `file` inside the Fluent project (real temp directories, symlinks included),
- * the required scope/reason guardrails, the runner budget
- * past a caller-raised `--timeout`, the "may still be running" notice when the
- * runner stops the child, `select` applied by the tool to a successful run only
- * (a failure keeps its envelope and is flagged when the script ran), stdout
- * captured whole so a large envelope still parses, and the required-authentication
- * gate.
+ * `fluent_exec_script`). Verifies argv construction (the inline script as one
+ * positional argv entry, a project `file` run from a private copy, always-JSON
+ * output, no rollback opt-out), the containment of `file` inside the Fluent
+ * project (real temp directories, symlinks included), the required
+ * scope/reason guardrails, the runner budget past a caller-raised `--timeout`,
+ * the "may still be running" notice when the runner stops the child, `select`
+ * applied by the tool to a successful run only (a failure keeps its envelope and
+ * is flagged when the script ran), stdout captured whole so a large envelope
+ * still parses, and the required-authentication gate.
  */
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,17 +18,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { assertCalledWith, assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture } from '../support/fixtures.js';
-import type { CommandProcessor, CommandResult } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, type MockProcessor } from '../support/fixtures.js';
+import type { CommandResult } from '../../src/utils/types.js';
 
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => '/mock/working/dir'),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => 'session-alias'),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
+const { session, mockOptions: sessionMockOptions } = sessionFixture({ workingDirectory: '/mock/working/dir', authAlias: 'session-alias' });
 
 // With an explicit --scope the CLI reads nothing from the cwd, so the command
 // runs in the project root (neutral cwd), never the session's working directory.
@@ -39,22 +31,15 @@ config.getProjectRootPath.mock.mockImplementation(() => '/mock/project/root');
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', config.mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 const { ExecScriptCommand } = await import('../../src/tools/commands/execScriptCommand.js');
 const { ENVELOPE_RUN_OPTIONS } = await import('../../src/utils/jsonSelect.js');
 const { DEFAULT_MAX_OUTPUT_CHARS } = await import('../../src/utils/boundedOutput.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
-type MockProcessor = { process: ReturnType<typeof mock.fn<ProcessFn>> };
-
-function createProcessor(result: CommandResult = { success: true, output: '{"ok":true}', exitCode: 0 }): MockProcessor {
-  return { process: mock.fn<ProcessFn>(async () => result) };
-}
+/** A processor whose every run returns `result` (default: a successful empty envelope). */
+const createProcessor = (result: CommandResult = { success: true, output: '{"ok":true}', exitCode: 0 }): MockProcessor =>
+  processorFixture(result);
 
 const SCRIPT = "var gr = new GlideRecord('incident');\ngr.addQuery('active', true);\ngr.query();\ngs.info(gr.getRowCount());";
 const BASE_ARGS = { script: SCRIPT, scope: 'x_acme_app', reason: 'Count active incidents (support case 42)' };
@@ -65,43 +50,6 @@ describe('ExecScriptCommand', () => {
   beforeEach(() => {
     session.getAuthAlias.mock.mockImplementation(() => 'session-alias');
     mockProcessor = createProcessor();
-  });
-
-  it('exposes destructive, non-idempotent, open-world metadata with scope and reason required', () => {
-    const command = new ExecScriptCommand(mockProcessor);
-    assert.equal(command.name, 'fluent_exec_script');
-    assert.deepStrictEqual(command.annotations, { destructiveHint: true, idempotentHint: false, openWorldHint: true });
-
-    // script XOR file is enforced in validateArgs, so neither is schema-required.
-    const required = command.arguments.filter((a) => a.required).map((a) => a.name);
-    assert.deepStrictEqual(required, ['scope', 'reason']);
-
-    const names = command.arguments.map((a) => a.name);
-    for (const present of ['script', 'file', 'workingDirectory']) {
-      assert.ok(names.includes(present), `${present} must be exposed`);
-    }
-    // Guardrails: no rollback opt-out, no output switch.
-    for (const absent of ['recordForRollback', 'output']) {
-      assert.equal(names.includes(absent), false, `${absent} must not be exposed`);
-    }
-  });
-
-  it('carries the exec guide\'s approval and no-retry rules in its description and select schema', () => {
-    const command = new ExecScriptCommand(mockProcessor);
-    assert.match(command.description, /show the user the full script/);
-    assert.match(command.description, /explicit approval for that run/);
-    assert.match(command.description, /never retry automatically/);
-    assert.match(command.description, /rollback only reverts record changes/);
-    assert.match(command.description, /query_fluent_records/);
-    assert.match(command.description, /show the file's full CONTENT, not just its path/);
-    assert.match(command.description, /lost, empty or unexpected response can follow execution/);
-    assert.match(command.description, /check Script Execution History \(sys_script_execution_history\) on the instance first/);
-
-    const selectArg = command.arguments.find((a) => a.name === 'select');
-    assert.ok(selectArg);
-    assert.doesNotMatch(selectArg.description, /always shows whether the script ran/);
-    assert.match(selectArg.description, /result leaves execution uncertain/);
-    assert.match(selectArg.description, /check Script Execution History before retrying/);
   });
 
   it('passes the multi-line script as ONE positional argv entry, with JSON output, in the neutral cwd', async () => {

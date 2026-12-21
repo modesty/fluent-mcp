@@ -3,10 +3,6 @@
   "compilerOptions": {
     "rootDir": ".",
     "outDir": ".test-build",
-    "declaration": false,
-    "declarationDir": null,
-    "declarationMap": false,
-    "checkJs": false,
     "types": ["node"],
     "allowJs": true
   },

@@ -21,8 +21,10 @@ ImportSet({
    // Advanced mapping object:
    //   sourceField: '', // string, optional - name of the source column
    //   choiceAction: 'reject', // 'reject' | 'ignore' | 'create', optional - how to handle unmapped choice values
-   //   dateFormat: 'yyyy-MM-dd', // DateFormat, optional - parse dates using a specific format
-   //     // Valid formats: 'dd-MM-yyyy' | 'yyyy-MM-dd' | 'yyyy-dd-MM' | 'MM-dd-yyyy HH:mm:ss z' | 'yyyy-MM-dd HH:mm:ss' | 'HH:mm:ss' | 'MM-dd-yyyy HH:mm:ss' | 'dd-MM-yyyy HH:mm:ss z' | 'MM-dd-yyyy' | 'dd-MM-yyyy HH:mm:ss'
+   //   dateFormat: 'yyyy-MM-dd', // DateFormat, optional - parse dates using a specific format, written to sys_transform_entry.date_format
+   //     // SDK v4.15.0+: ANY format string is accepted (the platform field is free text with suggestions), e.g. 'dd.MM.yyyy'.
+   //     // Suggested (autocompleted) formats - through v4.14.3 these were the ONLY values that type-checked:
+   //     // 'dd-MM-yyyy' | 'yyyy-MM-dd' | 'yyyy-dd-MM' | 'MM-dd-yyyy HH:mm:ss z' | 'yyyy-MM-dd HH:mm:ss' | 'HH:mm:ss' | 'MM-dd-yyyy HH:mm:ss' | 'dd-MM-yyyy HH:mm:ss z' | 'MM-dd-yyyy' | 'dd-MM-yyyy HH:mm:ss'
    //   referenceValueField: '', // string, optional - alternate source column to resolve reference values
    //   useSourceScript: false, // boolean, optional - enable a per-field transform script
    //   sourceScript: '', // function | string, optional - function (source) => string or string script executed before mapping

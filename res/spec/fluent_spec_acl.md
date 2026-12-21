@@ -7,7 +7,8 @@ const specAcl = Acl({
     active: true, // boolean, optional
     name: '', // string — mandatory for the named object types (`rest_endpoint`, `ui_page`, `processor`, `graphql`, `client_callable_flow_object`, `client_callable_script_include`, and — SDK v4.12.0+ — `aiux_page`, `aiux_widget`, `aiux_experience`); optional for `ux_page`/`ux_route`; not applicable when `type` is `record` or `pd_action` (use `table`/`field` instead)
     type: 'record', // mandatory — the object type being secured, see "ACL object types" below: `record`, `rest_endpoint`, `ui_page`, `processor`, `graphql`, `pd_action`, `ux_data_broker`, `ux_page`, `ux_route`, `client_callable_flow_object`, `client_callable_script_include`, plus (SDK v4.12.0+) `aiux_page`, `aiux_widget`, `aiux_experience`. Type is `keyof typeof AclTypes | (string & {})`, so those 14 are autocomplete suggestions, NOT a compile-time constraint — any string compiles. `type` also selects which variant properties apply (`table`/`field` vs `name` vs `dataBroker`) and CANNOT be changed after the ACL is created.
-    operation: 'read', // mandatory — the operation this rule secures: `execute`, `create`, `read`, `write`, `delete`, `conditional_table_query_range`, `data_fabric`, `query_match`, `query_range`, `edit_task_relations`, `edit_ci_relations`, `save_as_template`, `add_to_list`, `report_on`, `list_edit`, `report_view`, `personalize_choices`. Type is `keyof typeof AclOperations | (string & {})` — those 17 are autocomplete suggestions, NOT a compile-time constraint. One ACL secures exactly one operation.
+    operation: 'read', // mandatory — the operation this rule secures: `execute`, `create`, `read`, `write`, `delete`, `conditional_table_query_range`, `data_fabric`, `query_match`, `query_range`, `edit_task_relations`, `edit_ci_relations`, `save_as_template`, `add_to_list`, `report_on`, `list_edit`, `report_view`, `personalize_choices`, and (SDK v4.15.0+) the per-HTTP-method `http_get`, `http_post`, `http_put`, `http_patch`, `http_delete` (written as their `sys_security_operation` sys_ids, e.g. `http_get` → `c156dd8cffa03210789affffffffff2a`). Type is `keyof typeof AclOperations | (string & {})` — those 22 are autocomplete suggestions, NOT a compile-time constraint. One ACL secures exactly one operation.
+      // Build rule: `processor`, `graphql`, `client_callable_flow_object` and `client_callable_script_include` ACLs must use `execute` (build error otherwise). SDK v4.15.0: `rest_endpoint` is no longer in that list — a `rest_endpoint` ACL accepts any operation (through SDK v4.14.3 a non-`execute` `rest_endpoint` ACL failed the build).
     table: '', // mandatory if `type` is `record` or `pd_action`; optional for `ux_data_broker`, `ux_page` and `ux_route`
     field: '*', // for field-level `record` ACLs: a schema field name, a system column, or the wildcard `*` (type: keyof FullSchema<T> | SystemColumns | '*', SDK 4.8.0+ accepts custom column names)
     appliesTo: '', // ServiceNow encoded query, applicable when `type` is `record` or `pd_action` (also accepted for `ux_page`/`ux_route`); not available for the named types or `ux_data_broker`
@@ -23,6 +24,8 @@ const specAcl = Acl({
     decisionType: 'allow', // typed string, `allow`|`deny`
     condition: '', // ServiceNow encoded query
     script: '', // ServiceNow script to fullfil the functional request in scripting,
+    advanced: false, // boolean, optional (SDK v4.15.0+) — the Advanced view (script field) on the instance. Omitted: `true` when `script` is non-empty, else `false`.
+      // WARNING (rebuild change, SDK v4.15.0): an empty or whitespace-only `script` now builds `advanced=false`; through SDK v4.14.3 ANY `script` property (even `''`) wrote `advanced=true`. Set `advanced` explicitly to pin the old value.
     adminOverrides: true, // boolean, default is true
     securityAttribute: 'LoggedIn', // typed string, `LoggedIn`|`Group`|`GroupExplicit`|`HasAdminRole`|`Impersonating`|`InteractiveSession`|`NetworkCriteria`|`Role`|`RoleExplicit`, additional security attributes may be available based on installed plugins, ex. com.glide.client_session_security_attributes
     localOrExisting: 'Local', // typed string, 'Local'|'Existing': if `Local`: A security attribute based on the `condition` property that is saved only for the ACL it is created in; if `Existing`: An existing security attribute to reference in the `security_attribute` property
@@ -40,7 +43,7 @@ const specAcl = Acl({
 |--------|---------|--------------------|
 | `record` | Table rows and fields (the default and most common) | `table` (required), `field`, `appliesTo` |
 | `pd_action` | Predictive Decision actions | `table` (required), `field`, `appliesTo` |
-| `rest_endpoint` | REST API endpoints | `name` (required) |
+| `rest_endpoint` | REST API endpoints | `name` (required); any operation, e.g. `execute` or a per-method `http_get` (SDK v4.15.0+) |
 | `ui_page` | UI Pages | `name` (required) |
 | `processor` | Processors | `name` (required) |
 | `graphql` | GraphQL endpoints | `name` (required) |

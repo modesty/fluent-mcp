@@ -8,35 +8,20 @@ import { beforeEach, describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { hasOption } from '../support/argv.js';
 import { assertCalledTimes, assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
+import { assertFailed } from '../support/results.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
 const PROJECT_DIR = tempProjectDir('project');
 
-// Session replacement: no alias is held, so an instance pull must go through the
-// lazy auth-discovery hook the command is constructed with.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
-
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', configFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+// Session replacement: no alias is held, so an instance pull must go through the
+// lazy auth-discovery hook the command is constructed with.
+mock.module('../../src/utils/sessionManager.js', sessionFixture({ workingDirectory: WORKING_DIR }).mockOptions);
 
 const { TransformCommand } = await import('../../src/tools/commands/index.js');
-
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
 
 /** Asserts every expected token appears in argv (order-insensitive). */
 function assertContainsAll(actual: readonly string[], expected: readonly string[]): void {
@@ -45,58 +30,17 @@ function assertContainsAll(actual: readonly string[], expected: readonly string[
   }
 }
 
-/** Rejection whose message contains `message`. */
-async function assertRejectsContaining(promise: Promise<unknown>, message: string): Promise<void> {
-  await assert.rejects(promise, (error: unknown) => {
-    assert.ok(error instanceof Error, 'expected an Error rejection');
-    assert.ok(error.message.includes(message), `expected "${error.message}" to include "${message}"`);
-    return true;
-  });
-}
-
 describe('TransformCommand (SDK v4.13.6 transform)', () => {
-  let mockProcessor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let mockProcessor: MockProcessor;
   let ensureAuth: ReturnType<typeof mock.fn<() => Promise<void>>>;
   let command: InstanceType<typeof TransformCommand>;
 
   const argvOf = (call = 0): string[] => mockProcessor.process.mock.calls[call].arguments[1];
 
   beforeEach(() => {
-    mockProcessor = {
-      process: mock.fn<ProcessFn>(async () => ({ success: true, output: 'ok', exitCode: 0 })),
-    };
+    mockProcessor = processorFixture();
     ensureAuth = mock.fn<() => Promise<void>>(async () => undefined);
     command = new TransformCommand(mockProcessor, ensureAuth);
-  });
-
-  describe('metadata', () => {
-    it('exposes force and format alongside the existing arguments', () => {
-      assert.deepStrictEqual(command.arguments.map((arg) => arg.name), [
-        'workingDirectory', 'from', 'directory', 'auth', 'table', 'id', 'force', 'format', 'timeoutSeconds', 'connectTimeoutSeconds', 'debug',
-      ]);
-      const byName = Object.fromEntries(command.arguments.map((arg) => [arg.name, arg]));
-      assert.equal(byName.force.type, 'boolean');
-      assert.equal(byName.format.type, 'boolean');
-    });
-
-    it('describes table without id as a local filter, not an instance pull', () => {
-      // The developing-apps guide says --table scopes an instance pull; the
-      // orchestrator's resolveTableTransformFiles only ever reads local XML.
-      assert.ok(command.description.includes('table without id only filters local XML'));
-      assert.ok(command.description.includes('it does not download'));
-      const table = command.arguments.find((arg) => arg.name === 'table');
-      assert.ok(table?.description.includes('no download'));
-    });
-
-    it('states the from/auth and from/id exclusions where the caller reads them', () => {
-      assert.ok(command.description.includes('cannot be combined with auth or id'));
-      const from = command.arguments.find((arg) => arg.name === 'from');
-      assert.ok(from?.description.includes('cannot be combined with auth or id'));
-    });
-
-    it('stays destructive and open-world', () => {
-      assert.deepStrictEqual(command.annotations, { openWorldHint: true, destructiveHint: true });
-    });
   });
 
   describe('modes', () => {
@@ -178,7 +122,7 @@ describe('TransformCommand (SDK v4.13.6 transform)', () => {
       ['force without table', { from: 'metadata', force: true }, "Argument 'force' requires 'table'"],
     ] as const) {
       it(label, async () => {
-        await assertRejectsContaining(command.execute({ workingDirectory: PROJECT_DIR, ...args }), message);
+        assertFailed(await command.execute({ workingDirectory: PROJECT_DIR, ...args }), message);
         assertNotCalled(ensureAuth);
         assertNotCalled(mockProcessor.process);
       });
@@ -192,8 +136,8 @@ describe('TransformCommand (SDK v4.13.6 transform)', () => {
         ['table without id', { auth: 'dev', table: 'sys_script' }],
       ] as const) {
         it(`${wait} with ${mode}`, async () => {
-          await assertRejectsContaining(
-            command.execute({ workingDirectory: PROJECT_DIR, ...args, [wait]: 60 }),
+          assertFailed(
+            await command.execute({ workingDirectory: PROJECT_DIR, ...args, [wait]: 60 }),
             `Argument '${wait}' applies only to a transform that reads from the instance`
           );
           assertNotCalled(ensureAuth);

@@ -17,9 +17,7 @@ export class CleanCommand extends SessionAwareCLICommand {
     DEBUG_ARGUMENT
   ];
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    return this.executeSdkCommand('clean', args, {
-      source: '--source',
-    }, [], signal);
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+    return this.executeSdkCommand(args, { subcommand: 'clean', flags: { source: '--source' } }, signal);
   }
 }

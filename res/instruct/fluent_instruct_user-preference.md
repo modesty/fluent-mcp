@@ -1,3 +1,4 @@
 # Instructions for Fluent User Preference API
 Always reference the User Preference API specifications for more details.
-1. The `system` field determines whether this is a system-wide preference or a user-specific preference.
+1. A system-wide default preference omits `user` and sets `system: true`. The SDK writes `system` only when you set it, and the bundled `sys_user_preference` schema declares a default of false. Earlier versions of this spec wrongly said it defaults to true.
+2. **SDK v4.15.0 — `user`** customizes the preference for one user. Pass the `sys_user` sys_id (or a `Record<'sys_user'>` reference) and leave `system` unset. Users are instance data, so look the sys_id up on the target instance (e.g. with this server's query_fluent_records tool). Do not declare a `sys_user` record in the app just to reference it. A preference tied to one user's sys_id does nothing on an instance where that user has a different sys_id or does not exist.

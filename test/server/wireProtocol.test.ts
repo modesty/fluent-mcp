@@ -59,25 +59,13 @@ const { FluentMcpServer } = await import('../../src/server/fluentMCPServer.js');
 const MODERN_VERSION = '2026-07-28';
 const LEGACY_VERSION = '2025-11-25';
 
-/** Every tool the server registers, in the name order tools/list serves them. */
-const EXPECTED_TOOLS = [
-  'build_fluent_app',
-  'check_auth_status',
-  'cicd_fluent_app',
-  'cicd_fluent_test',
-  'clean_fluent_app',
-  'deploy_fluent_app',
-  'download_fluent_app',
-  'download_fluent_dependencies',
-  'explain_fluent_api',
-  'fluent_exec_script',
-  'fluent_transform',
-  'get_fluent_knowledge',
-  'init_fluent_app',
-  'pack_fluent_app',
-  'query_fluent_records',
-  'sdk_info',
-];
+/**
+ * Every tool the server registers, in the name order tools/list serves them:
+ * manifest.json lists them (manifest.test.ts proves it matches the registry).
+ */
+const EXPECTED_TOOLS = (
+  JSON.parse(await readFile(path.join(projectRoot, 'manifest.json'), 'utf-8')) as { tools: Array<{ name: string }> }
+).tools.map((tool) => tool.name);
 
 /** The three resource templates, as [name, uriTemplate, mimeType]. */
 const EXPECTED_TEMPLATES = [

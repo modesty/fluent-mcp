@@ -37,11 +37,14 @@ export class InstallCommand extends SessionAwareCLICommand {
     DEBUG_ARGUMENT
   ];
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    return this.executeSdkCommand('install', args, {
-      auth: '--auth',
-      skipFlowActivation: { flag: '--skip-flow-activation' },
-      async: { flag: '--async', negatable: true },
-    }, [], signal);
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+    return this.executeSdkCommand(args, {
+      subcommand: 'install',
+      flags: {
+        auth: '--auth',
+        skipFlowActivation: { flag: '--skip-flow-activation' },
+        async: { flag: '--async', negatable: true },
+      },
+    }, signal);
   }
 }

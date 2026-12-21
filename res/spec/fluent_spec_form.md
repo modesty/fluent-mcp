@@ -180,7 +180,7 @@ const example_form = Record({
     table: 'sys_ui_form',
     data: {
         name: '',      // string — table name the form is for
-        view: example_view, // Record<'sys_ui_view'> | sys_id string | default_view
+        view: example_view, // Record<'sys_ui_view'> | default_view | sys_id string (a raw sys_id builds with warning TS11 since SDK v4.15.0: view sys_ids differ between instances)
         sysUser: ''    // string, optional — user to apply the form to
     }
 })
@@ -191,7 +191,7 @@ const example_section = Record({
     table: 'sys_ui_section',
     data: {
         name: '',      // string — table name the section is for (sys_ui_section has no separate `table` column)
-        view: example_view, // Record<'sys_ui_view'> | sys_id string | default_view
+        view: example_view, // Record<'sys_ui_view'> | default_view | sys_id string (a raw sys_id builds with warning TS11 since SDK v4.15.0: view sys_ids differ between instances)
         caption: ''    // string, optional — section title
     }
 })

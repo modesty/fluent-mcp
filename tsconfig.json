@@ -4,11 +4,7 @@
 		"rootDir": "./src",
 		"outDir": "./dist",
 		"sourceMap": true,
-		"declaration": true,
-		"declarationDir": "./dist",
-		"declarationMap": true,
 		"moduleResolution": "nodenext",
-		"allowSyntheticDefaultImports": true,
 		"importHelpers": true,
 		"strict": true,
 		"target": "es2022",
@@ -16,12 +12,9 @@
 		"lib": ["es2022"],
 		"types": ["node"],
 		"skipLibCheck": true,
-		"skipDefaultLibCheck": true,
 		"esModuleInterop": true,
 		"resolveJsonModule": true,
-		"allowJs": true,
-		"checkJs": true,
 	},
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "**/__tests__/*"]
+  "exclude": ["node_modules", "dist"]
 }

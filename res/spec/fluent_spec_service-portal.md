@@ -9,9 +9,12 @@ Creates the portal itself (`sp_portal`) -- the top-level container that ties pag
 ServicePortal({
     $id: '', // string | number | ExplicitKey<string>, mandatory
     title: '', // string, mandatory, portal display name shown in the browser tab and portal header
-    urlSuffix: '', // string, mandatory, URL path suffix the portal is served at, e.g. 'esc' -> /<instance>/esc
+    urlSuffix: '', // string, mandatory, URL path suffix the portal is served at, e.g. 'x_myco_myapp_esc' -> /<instance>/x_myco_myapp_esc
       // Must be lowercase; may contain hyphens and underscores (hyphens accepted by the build validator as of SDK v4.10.1); cannot start/end with an underscore
-      // MUST be unique across the instance -- query sp_portal with url_suffix=<value> before creating
+      // MUST be unique across the instance -- query sp_portal with url_suffix=<value> before creating. In a scoped app a NEW value
+      // MUST start with the app scope from now.config.json (keep an existing value as it is); a global app has no prefix, so the
+      // query is its only guard. A duplicate is rejected by the database and the portal record is NOT created, while the install
+      // may still report success -- confirm after install that the sp_portal record exists (SDK v4.15.0 docs; not a build check)
 
     // Branding
     logo: '', // string, optional, header logo: user_image sys_id or a Now.attach() reference
@@ -39,6 +42,7 @@ ServicePortal({
     catalogs: [], // { catalog: string | Record<'sc_catalog'>, order?: number, active?: boolean }[], optional, ordered service catalogs available in the portal (default: [])
       // Mutually exclusive with the deprecated singular `catalog?: string | Record<'sc_catalog'>` -- use `catalogs`
     knowledgeBases: [], // { knowledgeBase: string | Record<'kb_knowledge_base'>, order?: number, active?: boolean }[], optional, ordered knowledge bases available in the portal (default: [])
+      // Reference an EXISTING knowledge base by its sys_id: create knowledge bases on the instance, never with Record({ table: 'kb_knowledge_base' }) (SDK v4.15.0 knowledge-base-access-guide)
       // Mutually exclusive with the deprecated singular `knowledgeBase?: string | Record<'kb_knowledge_base'>` -- use `knowledgeBases`
     taxonomies: [], // { taxonomy: string | Record<'taxonomy'>, order?: number, active?: boolean }[], optional, ordered taxonomy entries for navigation/content classification (default: [])
     chatQueue: '', // string | Record<'chat_queue'>, optional, chat queue used for Virtual Agent / live chat integration (adds a chat launcher to the header)
@@ -86,12 +90,19 @@ SPWidget({
     linkScript: '', // string, optional, client-side AngularJS link function for direct DOM manipulation
     controllerAs: '', // string, optional, alias for the controller in the template (default: 'c')
     demoData: {}, // JsonSerializable, optional, JSON data used for widget preview/demo in Service Portal Designer
-    optionSchema: [], // WidgetOption[], optional, array of option definitions for configurable widgets
+    optionSchema: [], // WidgetOption[] | string (string form: SDK v4.15.0+), optional, array of option definitions for configurable widgets
       // WidgetOption: { name, label, section ('Data'|'Behavior'|'Documentation'|'Presentation'|'other'), type ('string'|'boolean'|'integer'|'reference'|'choice'|'field_list'|'field_name'|'glide_list'|'glyphicon'), defaultValue?, hint? }
       // ChoiceWidgetOption adds: choices: [{label, value}]
       // FieldListWidgetOption adds: table: string
       // GlideListWidgetOption adds: displayValueList?, ed?: {reference: string}, value?, displayValue?
+      // REBUILD CHANGE (SDK v4.15.0): only defaultValue -> default_value and displayValueList -> display_value_list are written in
+      // snake_case; every other key is written as authored, so displayValue is now stored as "displayValue" (earlier SDKs rewrote it
+      // to "display_value"). Write new widgets with the typed array. A string is written to option_schema exactly as given (a
+      // string that is not valid JSON is a build warning); `now-sdk transform` emits one when the stored schema cannot round-trip
+      // as a typed array -- leave such a string as it is unless asked to convert it
     dataTable: '', // TableName, optional, primary table the widget interacts with (default: 'sp_instance')
+      // SDK v4.15.0+: also the table this widget's SPPage instances are written to -- an in-project widget with
+      // dataTable: 'sp_instance_link' (Icon Link style) makes its instances sp_instance_link rows (see SPInstance.dataTable below)
     fields: [], // (keyof FullSchema<dataTable> | SystemColumns | (string & {}))[], optional, field names from dataTable made available to the widget
       // Typed against the dataTable schema (plus system columns); arbitrary strings still compile for fields the schema does not model.
       // Maps to sp_widget.field_list and drives the field picker in the Service Portal designer.
@@ -146,7 +157,11 @@ Creates a Service Portal Page (`sp_page`) that serves as a container for widget 
 // Creates a new Service Portal Page (sp_page)
 SPPage({
     pageId: '', // string, mandatory, URL-level identifier used in routing (?id=<pageId>), maps to sp_page.id
-    title: '', // string, optional, page title displayed in the browser tab
+      // MUST be unique across the WHOLE instance, not just the portal. In a scoped app a NEW value MUST start with the app scope
+      // (e.g. 'x_myco_myapp_home'); keep an existing value as it is. A duplicate is rejected by the database and the page is not
+      // created while the install may still report success -- query sp_page with id=<value> first, confirm after install
+    title: '', // string, optional, page title displayed in the browser tab; the portal appends its own name ('<title> - <portal name>'),
+      // so never put the portal name in title or dynamicTitleStructure
     shortDescription: '', // string, optional, brief admin-visible description of the page's purpose
     category: '', // PageCategory, optional, page category: 'custom'|'standard'|'sample'|'sp_platform'|'kb'|'other'|'sc'|'sn_ex_sp_taxonomy'|'' (default: 'custom')
     css: '', // string, optional, page-scoped SCSS or CSS applied only when this page is rendered
@@ -156,7 +171,23 @@ SPPage({
     public: false, // boolean, optional, makes the page accessible to unauthenticated users, default false
     useSeoScript: false, // boolean, optional, enables dynamic <title> and meta tag generation via seoScript, default false
     seoScript: '', // string | ScriptIncludeOptions | Record<'sys_script_include'>, optional, server-side script for dynamic SEO title/description (only used when useSeoScript is true)
-    dynamicTitleStructure: '', // string, optional, template string for dynamic page <title> tag, e.g. 'Incident ${number} - ${short_description}'
+    dynamicTitleStructure: '', // string, optional, tab title for a page whose title depends on the record being viewed, e.g. '%item_name'
+      // CORRECTION: only %name placeholders are replaced, each from a dynamicTitleVariables entry (or an existing sp_page_title_variable
+      // row). '${...}' is NOT replaced and shows in the title as written -- a build WARNING since SDK v4.15.0 (earlier repo text and
+      // SDK docs suggested 'Incident ${number}' / '${portal.title}'). Leave empty to use `title` as it is
+    dynamicTitleVariables: [], // SPPageTitleVariable[], optional (SDK v4.15.0+), where each %name in dynamicTitleStructure gets its value;
+      // each entry writes one sp_page_title_variable ("Dynamic page variable") row of the page. A %name with no entry shows as literal text.
+      // SPPageTitleVariable: {
+      //   $id (mandatory),
+      //   variable: '%item_name', // string, mandatory -- the text it replaces; 1-12 characters (platform column size), else a build ERROR
+      //   sourceTable: 'sc_cat_item', // TableName, mandatory -- any table name, also one the project does not define
+      //   idParameter: 'sys_id', // string, mandatory -- URL parameter that identifies the record (?id=<pageId>&sys_id=...)
+      //   sourceField?: 'name', // field whose value is shown; can dot-walk ('metric_type.name'); written '' when omitted
+      //   columnName?: 'sys_id', // column compared with the URL parameter's value (default 'sys_id'; e.g. 'number' for an article number)
+      //   filterCondition?: '', // encoded query the record must also match, e.g. 'workflow_state=published'
+      //   order?: 100, // number, default 100, lower first
+      // }
+      // dynamicTitleVariables without a dynamicTitleStructure is a build WARNING (the title never uses them)
     humanReadableUrlStructure: '', // string, optional, friendly URL path pattern with {variable} placeholders, must contain exactly one '/' separator, e.g. 'knowledge/{sys_id}'
     roles: [], // (string | Role | Record<'sys_user_role'>)[], optional, restricts access to users with at least one of the specified roles
     containers: [], // SPContainer[], optional, top-level layout sections of the page, each holds rows of columns with widget instances
@@ -164,7 +195,23 @@ SPPage({
       // SPContainer: { $id (mandatory), name?, width? ('container'|'container-fluid'), backgroundStyle? ('default'|'contain'|'repeat'|'cover'), backgroundColor?, backgroundImage?, cssClass?, parentClass?, subheader?, bootstrapAlt?, semanticTag? ('main'), title?, order?, rows? }
       // SPRow: { $id (mandatory), cssClass?, semanticTag? ('main'), order?, columns? }
       // SPColumn: { $id (mandatory), size? (1|2|3|4|5|6|7|8|9|10|11|12 -- a literal union, not a plain number; default 12), sizeSm?, sizeLg?, sizeXs?, cssClass?, semanticTag? ('main'), order?, instances?, nestedRows? }
-      // SPInstance: { $id (mandatory), title?, id?, widget?, widgetParameters?, css?, url?, glyph?, size? ('sm'|'md'|'lg'|'xl'), color? ('default'|'primary'|'success'|'info'|'warning'|'danger'), cssClass?, active?, order?, roles?, shortDescription?, column?, asyncLoad?, asyncLoadTrigger? ('viewport'|'parallel'), asyncLoadDeviceType?, preservePlaceholderSize?, advancedPlaceholderDimensions?, placeholderDimensions?, placeholderConfigurationScript?, placeholderTemplate? }
+      // SPInstance: { $id (mandatory), title?, id?, widget?, dataTable? (SDK v4.15.0+), widgetParameters?, css?, url?, glyph?, size? ('sm'|'md'|'lg'|'xl'), color? ('default'|'primary'|'success'|'info'|'warning'|'danger'), cssClass?, active?, order?, roles?, shortDescription?, column?, asyncLoad?, asyncLoadTrigger? ('viewport'|'parallel'), asyncLoadDeviceType?, preservePlaceholderSize?, advancedPlaceholderDimensions?, placeholderDimensions?, placeholderConfigurationScript?, placeholderTemplate? }
+      //   SPInstance.dataTable (SDK v4.15.0+): 'sp_instance' (default) | 'sp_instance_link' -- the table the instance is written to.
+      //     Resolution: the instance's own dataTable, else the dataTable of an in-project SPWidget passed as `widget`, else 'sp_instance'.
+      //     It MUST match the widget's own data_table: a widget that keeps its settings in a child table (the OOTB Icon Link widget uses
+      //     sp_instance_link) renders empty (data is {}) when its instance is written to sp_instance. Set it explicitly when `widget`
+      //     is a sys_id or a Record() of sp_widget -- the build does not read a Record() widget's data_table (build warning when that is
+      //     sp_instance_link). A dataTable that differs from an in-project widget's dataTable is a build ERROR; any other table is a
+      //     TypeScript error (search/list/carousel children of sp_instance are NOT supported -- such widgets render without settings).
+      //     REBUILD CHANGE (SDK v4.15.0): instances of an in-project SPWidget whose dataTable is 'sp_instance_link' are now written to
+      //     sp_instance_link (earlier SDKs always wrote sp_instance). The SDK keeps the sys_id per table, so to move an installed instance
+      //     give it a NEW $id (and a new id if it sets one) or a second instance is added and the old one stays on the page.
+      //   Link-instance properties (only when the instance is written to 'sp_instance_link'; on any other instance each is a build ERROR):
+      //     type?: 'page' (default) | 'url' | 'catalogCategory' | 'catalogItem' | 'kbTopic' | 'kbArticle' | 'kbCategory'
+      //       -- the property of the same name supplies the destination ('url' uses the common `url` property); the build writes
+      //       'catalogItem' as sc_cat_item, 'kbArticle' as kb_article, etc. A link whose destination property is unset is a build WARNING.
+      //     page?: string | Record<'sp_page'> | SPPage, catalogCategory?: string | Record<'sc_category'>, catalogItem?: string | Record<'sc_cat_item'>,
+      //     kbTopic?: string (instance-defined topic, not a fixed set), kbArticle?: string | Record<'kb_knowledge'>, kbCategory?: string | Record<'kb_category'>
       //   semanticTag is the single literal 'main' on container/row/column -- there is no 'section' / 'aside' value.
       //   SPInstance.css is SCSS or CSS scoped to that instance, applied in addition to the widget's own customCss.
       //   SPInstance.widgetParameters: JsonSerializable. Prefer the plain object form -- widgetParameters: { param1: 'value1' } --
@@ -221,11 +268,13 @@ Creates a Service Portal Menu (`sp_instance_menu`) for navigation within a porta
 
 ```typescript
 // Creates a new Service Portal Menu (sp_instance_menu)
-// SPMenu extends SPInstance, so it inherits all SPInstance properties (title, id, widget, widgetParameters, css, url, glyph, size, color, cssClass, active, order, roles, shortDescription, column, asyncLoad, etc.)
+// SPMenu inherits the common SPInstance properties (title, id, widgetParameters, css, url, glyph, size, color, cssClass, active, order, roles, shortDescription, column, asyncLoad, etc.)
+// It is always written to sp_instance_menu, so it has NO dataTable property (TS2353 if set) and no link-instance properties.
 SPMenu({
     $id: '', // string | guid, mandatory
     title: '', // string, optional (inherited from SPInstance), heading text displayed above the menu
-    widget: '', // string | Record<'sp_widget'> | SPWidget, optional (inherited), the widget to render
+    widget: '', // string | Record<'sp_widget'> | SPWidget<'sp_instance_menu'> | SPWidget, optional, the widget that renders the menu --
+      // an in-project SPWidget whose dataTable is 'sp_instance_menu', or one that omits dataTable (accepted as before SDK v4.15.0)
     items: [], // SPMenuItem[], optional, array of menu item configurations (maps to sp_rectangle_menu_item)
       // SPMenuItem: {
       //   $id (mandatory), label (required),

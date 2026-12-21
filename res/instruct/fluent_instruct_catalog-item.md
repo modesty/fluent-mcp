@@ -10,3 +10,4 @@ Always reference the CatalogItem API specification for more details.
 8. Export `CatalogItem` as a named constant to enable referencing by `CatalogUiPolicy`, `CatalogClientScript`, and Flows.
 9. Use `availableFor` and `notAvailableFor` with `user_criteria` sys_ids to control who can see and order the item.
 10. The `roles` property restricts who can view the item (based on user role), while `availableFor` controls ordering eligibility via user criteria.
+11. **Employee Center visibility (service-catalog-guide, SDK v4.15.0).** An item without a taxonomy topic is still created but does not appear in the Employee Center (ESC) portal. For an item that should be visible there, set `assignedTopics` to at least one `topic` record (query the instance for its sys_id; never invent one), or assign the topic in the ESC taxonomy on the instance.

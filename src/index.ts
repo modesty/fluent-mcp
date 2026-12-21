@@ -3,7 +3,6 @@
 import { FluentMcpServer } from './server/fluentMCPServer.js';
 import logger from './utils/logger.js';
 import { getConfig } from './config.js';
-import { CommandResultFactory } from './utils/types.js';
 
 /**
  * Main entry point for the Fluent MCP server for ServiceNow SDK
@@ -49,7 +48,7 @@ async function stopServer(): Promise<void> {
     logger.info('Server stopped successfully', { processId: process.pid });
   } catch (error) {
     exitStatus = 1;
-    logger.error('Error during shutdown', CommandResultFactory.normalizeError(error));
+    logger.error('Error during shutdown', error);
   } finally {
     clearTimeout(timer);
   }
@@ -70,10 +69,7 @@ process.on('uncaughtException', (error) => {
 // (--unhandled-rejections=throw), which installing a handler would otherwise
 // replace with log-and-continue on a server in an unknown state.
 process.on('unhandledRejection', (reason) => {
-  logger.error('Unhandled promise rejection',
-    reason instanceof Error ? reason : new Error(String(reason)),
-    { type: 'unhandledRejection', processId: process.pid }
-  );
+  logger.error('Unhandled promise rejection', reason, { type: 'unhandledRejection', processId: process.pid });
   void shutdownWith(1);
 });
 
@@ -92,9 +88,7 @@ async function main(): Promise<void> {
       logLevel: config.logLevel,
     });
   } catch (error) {
-    logger.error('Error initializing Fluent MCP Server',
-      CommandResultFactory.normalizeError(error)
-    );
+    logger.error('Error initializing Fluent MCP Server', error);
     await shutdownWith(1);
   }
 }

@@ -4,6 +4,8 @@ import { BaseCLICommand } from './baseCommand.js';
 /** The SDK flags this tool runs: version and help. */
 const SDK_INFO_FLAGS = ['-v', '--version', '-h', '--help'] as const;
 
+const isHelpFlag = (flag: unknown): boolean => flag === '-h' || flag === '--help';
+
 /**
  * A `now-sdk` command name to get help for. It must not begin with "-", or the
  * CLI would read it as an option.
@@ -42,20 +44,19 @@ export class SdkInfoCommand extends BaseCLICommand {
     },
   ];
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    // The schema checks the flag's choices and the command name's grammar.
-    this.validateArgs(args);
+  /** The schema checks the flag's choices and the command name's grammar. */
+  protected validateArgs(args: Record<string, unknown>): void {
+    super.validateArgs(args);
+    // A command name is help for that command, so it needs the help flag.
+    if (args.command !== undefined && !isHelpFlag(args.flag)) {
+      throw new Error('The \'command\' argument is only valid with -h/--help flag');
+    }
+  }
 
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     const flag = args.flag as string;
     const command = args.command as string | undefined;
-    const isHelp = flag === '-h' || flag === '--help';
-
-    // A command name is help for that command, so it needs the help flag.
-    if (command !== undefined && !isHelp) {
-      return CommandResultFactory.error(
-        'The \'command\' argument is only valid with -h/--help flag'
-      );
-    }
+    const isHelp = isHelpFlag(flag);
 
     // Run the bundled SDK CLI from the neutral package directory:
     // now-sdk [<command>] --help, or now-sdk <flag>.
@@ -63,8 +64,7 @@ export class SdkInfoCommand extends BaseCLICommand {
       positionals: isHelp && command ? [command] : [],
       fixedFlags: [isHelp ? '--help' : flag],
       includeDebug: false,
-      signal,
-    });
+    }, signal);
     if (result.exitCode === 0) {
       return CommandResultFactory.success(SdkInfoCommand.formatOutput(result.output, isHelp, command));
     }

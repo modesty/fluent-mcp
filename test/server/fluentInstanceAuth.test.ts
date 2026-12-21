@@ -11,7 +11,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { assertCalledWith } from '../support/mockAssertions.js';
 import { loggerFixture, withEnvironment } from '../support/fixtures.js';
-import type { ToolsManager } from '../../src/tools/toolsManager.js';
 
 // The logger fixture keeps the run quiet, and records what the result logger writes.
 const { logger, mockOptions: loggerOptions } = loggerFixture();
@@ -21,13 +20,12 @@ const { autoValidateAuthIfConfigured, logAuthValidationResult } = await import('
 const { SessionManager } = await import('../../src/utils/sessionManager.js');
 
 /**
- * A ToolsManager whose listAuthProfiles answers with the given reader output
- * and exit code. listAuthProfiles is the only ToolsManager entry point
- * validation uses; it has no way to write the profile store.
+ * A profile lister that answers with the given reader output and exit code:
+ * the only input validation reads, and it has no way to write the profile store.
  */
-function makeToolsManager(listOutput = listing(), listExitCode = 0, error?: Error) {
+function makeProfileLister(listOutput = listing(), listExitCode = 0, error?: Error) {
   const listAuthProfiles = mock.fn(async () => ({ success: listExitCode === 0, output: listOutput, exitCode: listExitCode, error }));
-  return { listAuthProfiles, toolsManager: { listAuthProfiles } as unknown as ToolsManager };
+  return { listAuthProfiles };
 }
 
 /** The profile reader's success envelope (AuthCommand LIST_PROFILES_SCRIPT) for the given profiles. */
@@ -72,8 +70,8 @@ describe('autoValidateAuthIfConfigured', () => {
   });
 
   it('skips entirely when SN_INSTANCE_URL is not set', async () => {
-    const tm = makeToolsManager();
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister();
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
     assert.equal(result.status, 'skipped');
     assert.equal(tm.listAuthProfiles.mock.callCount(), 0);
   });
@@ -83,8 +81,8 @@ describe('autoValidateAuthIfConfigured', () => {
 
     // auth --add makes the new profile the CLI default, so the server never
     // adds one itself; the user runs the returned command (W9 review).
-    const tm = makeToolsManager();
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister();
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(tm.listAuthProfiles.mock.callCount(), 1);
     assert.equal(result.status, 'not_authenticated');
@@ -97,8 +95,8 @@ describe('autoValidateAuthIfConfigured', () => {
   it('says how to keep the current CLI default when adding by hand', async () => {
     Object.assign(process.env, BASIC_ENV);
 
-    const tm = makeToolsManager(listing({ alias: 'other', host: 'https://other.service-now.com', isDefault: true }));
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(listing({ alias: 'other', host: 'https://other.service-now.com', isDefault: true }));
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.actionRequired, ADD_COMMAND);
     assert.match(result.message, /auth --add makes the new profile the CLI default for every now-sdk run on this machine; run npx @servicenow\/sdk auth --use other afterwards to keep other as the default\.$/);
@@ -108,8 +106,8 @@ describe('autoValidateAuthIfConfigured', () => {
     Object.assign(process.env, BASIC_ENV);
 
     // `auth --add` replaces a profile stored under the same alias.
-    const tm = makeToolsManager(listing({ alias: 'dev12345.service-now.com', host: 'https://elsewhere.service-now.com' }));
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(listing({ alias: 'dev12345.service-now.com', host: 'https://elsewhere.service-now.com' }));
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'not_authenticated');
     assert.match(result.message, /The alias dev12345\.service-now\.com belongs to a profile for another host, which adding under it would replace, so choose another alias\./);
@@ -121,8 +119,8 @@ describe('autoValidateAuthIfConfigured', () => {
     process.env.SN_INSTANCE_URL = 'https://dev12345.service-now.com';
     process.env.SN_AUTH_TYPE = 'oauth';
 
-    const tm = makeToolsManager(listing({ alias: 'dev12345', host: 'https://dev12345.service-now.com', type: 'oauth', isDefault: true }));
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(listing({ alias: 'dev12345', host: 'https://dev12345.service-now.com', type: 'oauth', isDefault: true }));
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'authenticated');
     assert.equal(result.isDefault, true);
@@ -135,11 +133,11 @@ describe('autoValidateAuthIfConfigured', () => {
 
     // Lazy auth used to run `auth --use`, so even check_auth_status redirected
     // every other now-sdk run on the machine to this instance (W9 review).
-    const tm = makeToolsManager(listing(
+    const tm = makeProfileLister(listing(
       { alias: 'other', host: 'https://other.service-now.com', isDefault: true },
       { alias: 'dev12345', host: 'https://dev12345.service-now.com' },
     ));
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(tm.listAuthProfiles.mock.callCount(), 1);
     assert.equal(result.status, 'authenticated');
@@ -160,7 +158,7 @@ describe('autoValidateAuthIfConfigured', () => {
     const listAuthProfiles = mock.fn(async () => {
       throw new Error(cliError);
     });
-    const result = await autoValidateAuthIfConfigured({ listAuthProfiles } as unknown as ToolsManager);
+    const result = await autoValidateAuthIfConfigured(listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.equal(result.message, `Auth validation failed: ${cliError}`);
@@ -177,11 +175,11 @@ describe('autoValidateAuthIfConfigured', () => {
     // SDK v4.14.2 also emits this exact message when an env-key store is opened with the
     // default keyring provider, so `message` must NOT repeat the CLI's `--delete all`
     // imperative, and `actionRequired` must check key source/store dir/keyring first.
-    const tm = makeToolsManager(
+    const tm = makeProfileLister(
       failed("Stored credentials at /home/u/.now-sdk/credentials.enc could not be read. Run 'now-sdk auth --delete all' and re-authenticate to reset."),
       1
     );
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.equal(
@@ -211,8 +209,8 @@ describe('autoValidateAuthIfConfigured', () => {
     process.env.SN_AUTH_TYPE = 'oauth';
 
     const cliError = 'Could not write the credential encryption key to the OS keyring: The user name or passphrase you entered is not correct.';
-    const tm = makeToolsManager(failed(cliError), 1);
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(failed(cliError), 1);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.ok(result.message.includes(cliError));
@@ -232,8 +230,8 @@ describe('autoValidateAuthIfConfigured', () => {
 
     // With SN_SDK_KEY_SOURCE=env, no credentials.enc, and no SN_SDK_ENCRYPTION_KEY,
     // the reader exits 0 with zero profiles, but `auth --add` would fail on first write.
-    const tm = makeToolsManager();
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister();
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'not_authenticated');
     assert.match(result.message, /SN_SDK_KEY_SOURCE=env is set without SN_SDK_ENCRYPTION_KEY/);
@@ -251,8 +249,8 @@ describe('autoValidateAuthIfConfigured', () => {
       SN_SDK_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
     });
 
-    const tm = makeToolsManager();
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister();
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'not_authenticated');
     assert.match(result.message, /Because SN_SDK_KEY_SOURCE=env is active/);
@@ -268,8 +266,8 @@ describe('autoValidateAuthIfConfigured', () => {
     Object.assign(process.env, BASIC_ENV, { SN_SDK_CREDENTIALS_DIR: relativeDir });
 
     const cliError = 'Could not write the credential encryption key to the OS keyring: Keyring locked.';
-    const tm = makeToolsManager(failed(cliError), 1);
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(failed(cliError), 1);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.ok(
@@ -286,22 +284,22 @@ describe('autoValidateAuthIfConfigured', () => {
     Object.assign(process.env, BASIC_ENV, { SN_SDK_CREDENTIALS_DIR: relativeDir });
 
     // 1. Unreadable store reporting a relative path.
-    const unreadable = makeToolsManager(
+    const unreadable = makeProfileLister(
       failed(`Stored credentials at ${path.join(relativeDir, 'credentials.enc')} could not be read. Run 'now-sdk auth --delete all' and re-authenticate to reset.`),
       1
     );
-    const errResult = await autoValidateAuthIfConfigured(unreadable.toolsManager);
+    const errResult = await autoValidateAuthIfConfigured(unreadable.listAuthProfiles);
     assert.equal(errResult.status, 'validation_error');
     assert.ok(errResult.message.includes(resolvedFile), errResult.message);
     assert.ok(errResult.actionRequired?.includes(resolvedFile), errResult.actionRequired);
     assert.ok(errResult.actionRequired?.includes(`SN_SDK_CREDENTIALS_DIR=${resolvedDir}`), errResult.actionRequired);
 
     // 2. Missing SN_SDK_ENCRYPTION_KEY with a path starting with `../` (must not stop at the first `.`).
-    const missingKey = makeToolsManager(
+    const missingKey = makeProfileLister(
       failed(`SN_SDK_ENCRYPTION_KEY is not set, but encrypted credentials exist at ${path.join(relativeDir, 'credentials.enc')}. Set it to the key they were encrypted with. The stored credentials were not modified.`),
       1
     );
-    const missingKeyResult = await autoValidateAuthIfConfigured(missingKey.toolsManager);
+    const missingKeyResult = await autoValidateAuthIfConfigured(missingKey.listAuthProfiles);
     assert.equal(missingKeyResult.status, 'validation_error');
     assert.equal(
       missingKeyResult.message,
@@ -309,8 +307,8 @@ describe('autoValidateAuthIfConfigured', () => {
     );
 
     // 3. First-time setup (empty store) under a relative SN_SDK_CREDENTIALS_DIR.
-    const empty = makeToolsManager();
-    const setupResult = await autoValidateAuthIfConfigured(empty.toolsManager);
+    const empty = makeProfileLister();
+    const setupResult = await autoValidateAuthIfConfigured(empty.listAuthProfiles);
     assert.equal(setupResult.status, 'not_authenticated');
     assert.ok(setupResult.message.includes(resolvedDir), setupResult.message);
     assert.ok(setupResult.actionRequired?.includes(`SN_SDK_CREDENTIALS_DIR=${resolvedDir}`), setupResult.actionRequired);
@@ -323,8 +321,8 @@ describe('autoValidateAuthIfConfigured', () => {
 
     const cliError =
       "Could not decrypt the stored credentials at /home/u/.now-sdk/credentials.enc with SN_SDK_ENCRYPTION_KEY: the key doesn't match, or the file is corrupted. The stored credentials were not reset. Set SN_SDK_ENCRYPTION_KEY to the original key, or delete that file to start over.";
-    const tm = makeToolsManager(failed(cliError), 1);
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister(failed(cliError), 1);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.equal(
@@ -369,8 +367,8 @@ describe('autoValidateAuthIfConfigured', () => {
       process.env.SN_INSTANCE_URL = 'https://dev12345.service-now.com';
       process.env.SN_AUTH_TYPE = 'oauth';
 
-      const tm = makeToolsManager(failed(cliError), 1);
-      const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+      const tm = makeProfileLister(failed(cliError), 1);
+      const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
       assert.equal(result.status, 'validation_error');
       assert.ok(result.message.includes(cliError));
@@ -385,8 +383,8 @@ describe('autoValidateAuthIfConfigured', () => {
     process.env.SN_INSTANCE_URL = 'https://dev12345.service-now.com';
     process.env.SN_AUTH_TYPE = 'oauth';
 
-    const tm = makeToolsManager('unexpected failure', 1);
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister('unexpected failure', 1);
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.match(result.message, /could not list auth profiles: unexpected failure/);
@@ -401,8 +399,8 @@ describe('autoValidateAuthIfConfigured', () => {
     // E.g. a future SDK that adds an `exports` map to sdk-cli: the require throws
     // before the script's own handler runs, and CLIExecutor extracts stderr into `error`.
     const crash = "Error: Cannot find module '@servicenow/sdk-cli/dist/auth/index.js'";
-    const tm = makeToolsManager('', 1, new Error(crash));
-    const result = await autoValidateAuthIfConfigured(tm.toolsManager);
+    const tm = makeProfileLister('', 1, new Error(crash));
+    const result = await autoValidateAuthIfConfigured(tm.listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.equal(result.message, `Auth validation failed: could not list auth profiles: ${crash}`);
@@ -416,7 +414,7 @@ describe('autoValidateAuthIfConfigured', () => {
       '[now-sdk] Setting log level to debug from process.env.LOG_LEVEL',
       listing({ alias: 'dev12345', host: 'https://dev12345.service-now.com' }),
     ].join('\n');
-    const result = await autoValidateAuthIfConfigured(makeToolsManager(output).toolsManager);
+    const result = await autoValidateAuthIfConfigured(makeProfileLister(output).listAuthProfiles);
 
     assert.equal(result.status, 'authenticated');
     assert.equal(result.alias, 'dev12345');
@@ -440,7 +438,7 @@ describe('autoValidateAuthIfConfigured', () => {
     it(`reports validation_error and selects nothing for ${label}`, async () => {
       Object.assign(process.env, BASIC_ENV);
 
-      const result = await autoValidateAuthIfConfigured(makeToolsManager(output).toolsManager);
+      const result = await autoValidateAuthIfConfigured(makeProfileLister(output).listAuthProfiles);
 
       assert.equal(result.status, 'validation_error');
       assert.equal(result.message, 'Auth validation failed: the bundled SDK returned no well-formed auth profile listing.');
@@ -459,19 +457,19 @@ describe('autoValidateAuthIfConfigured', () => {
       { alias: 'spoofed', host: 'https://other.service-now.com', isDefault: true },
       { alias: 'x]\n[spoofed', host: 'https://target.service-now.com' },
     );
-    const forgedResult = await autoValidateAuthIfConfigured(makeToolsManager(forged).toolsManager);
+    const forgedResult = await autoValidateAuthIfConfigured(makeProfileLister(forged).listAuthProfiles);
     assert.equal(forgedResult.status, 'validation_error');
     assert.equal(SessionManager.getInstance().getAuthAlias(), undefined);
 
     SessionManager.getInstance().clearSession();
     const bracket = listing({ alias: 'bad]name', host: 'https://target.service-now.com' });
-    const bracketResult = await autoValidateAuthIfConfigured(makeToolsManager(bracket).toolsManager);
+    const bracketResult = await autoValidateAuthIfConfigured(makeProfileLister(bracket).listAuthProfiles);
     assert.equal(bracketResult.status, 'authenticated');
     assert.equal(bracketResult.alias, 'bad]name');
 
     SessionManager.getInstance().clearSession();
     const nowSdk = listing({ alias: 'now-sdk', host: 'https://target.service-now.com' });
-    const nowSdkResult = await autoValidateAuthIfConfigured(makeToolsManager(nowSdk).toolsManager);
+    const nowSdkResult = await autoValidateAuthIfConfigured(makeProfileLister(nowSdk).listAuthProfiles);
     assert.equal(nowSdkResult.status, 'authenticated');
     assert.equal(nowSdkResult.alias, 'now-sdk');
   });
@@ -485,10 +483,10 @@ describe('autoValidateAuthIfConfigured', () => {
     process.env.SN_SDK_KEY_SOURCE = 'env';
     process.env.SN_SDK_ENCRYPTION_KEY = Buffer.alloc(32, 9).toString('base64');
 
-    const result = await autoValidateAuthIfConfigured(makeToolsManager(listing(
+    const result = await autoValidateAuthIfConfigured(makeProfileLister(listing(
       { alias: 'dev01', host: 'https://other.service-now.com', isDefault: true },
       { alias: 'dev\x1b[31m01', host: 'https://target.service-now.com' },
-    )).toolsManager);
+    )).listAuthProfiles);
 
     assert.equal(result.status, 'validation_error');
     assert.equal(result.alias, undefined);
@@ -507,9 +505,9 @@ describe('autoValidateAuthIfConfigured', () => {
   it('omits the auth --use hint when the CLI default alias has control characters', async () => {
     Object.assign(process.env, BASIC_ENV);
 
-    const result = await autoValidateAuthIfConfigured(makeToolsManager(listing(
+    const result = await autoValidateAuthIfConfigured(makeProfileLister(listing(
       { alias: 'evil\nalias', host: 'https://other.service-now.com', isDefault: true },
-    )).toolsManager);
+    )).listAuthProfiles);
 
     assert.equal(result.status, 'not_authenticated');
     assert.match(result.message, /auth --add makes the new profile the CLI default for every now-sdk run on this machine\.$/);
@@ -520,10 +518,10 @@ describe('autoValidateAuthIfConfigured', () => {
     process.env.SN_INSTANCE_URL = 'https://target.service-now.com';
     process.env.SN_AUTH_TYPE = 'basic';
 
-    const result = await autoValidateAuthIfConfigured(makeToolsManager(listing(
+    const result = await autoValidateAuthIfConfigured(makeProfileLister(listing(
       { alias: 'dev\x1b[31m01', host: 'https://target.service-now.com' },
       { alias: 'target-clean', host: 'https://target.service-now.com' },
-    )).toolsManager);
+    )).listAuthProfiles);
 
     assert.equal(result.status, 'authenticated');
     assert.equal(result.alias, 'target-clean');

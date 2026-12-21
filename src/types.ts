@@ -5,7 +5,7 @@
 /**
  * Authentication validation status
  */
-export type AuthStatus = 'authenticated' | 'not_authenticated' | 'validation_error' | 'skipped';
+type AuthStatus = 'authenticated' | 'not_authenticated' | 'validation_error' | 'skipped';
 
 /**
  * Result of authentication validation, cached in the session and returned by

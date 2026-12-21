@@ -1,13 +1,34 @@
 #!/usr/bin/env node
+/**
+ * validate-snippets.mjs — compile every res/snippet/*.md through the SDK's own
+ * `Project` + `Orchestrator.build()` API (what `now-sdk build` runs), each as one
+ * standalone `.now.ts` in a fresh project, global scope unless a
+ * `// App scope: <scope>` line names one.
+ *
+ * Each project is built twice. The second build runs in the same directory, with
+ * the keys file the first build generated, as a developer's next `now-sdk build`
+ * would. A snippet fails when either build fails, when its output contains an
+ * unresolved `Symbol(...)` value, or when the two builds' dist/ output differs:
+ * a value the build regenerates every time is a dead reference (a coalesce
+ * `Now.ref` to a record outside the project gets a new random sys_id on every
+ * build), and some mistakes only fail once keys.ts types the key
+ * (`team.members: [Now.ID['agent']]` is TS2322 on the second build).
+ *
+ * Usage:
+ *   npm run validate:snippets                 # every snippet
+ *   node scripts/validate-snippets.mjs flow   # snippets whose file name starts with fluent_snippet_flow
+ *   node scripts/validate-snippets.mjs --changed --jobs 4
+ */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { format, parseArgs, stripVTControlCharacters } from 'node:util';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 
-const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { extractTypescript, installedSdkVersion, PROJECT_ROOT, writeCoverageReport } from './lib/validation.mjs';
+
 const DEFAULT_JOBS = Math.min(2, os.availableParallelism());
 
 export function parseOptions(args) {
@@ -24,22 +45,6 @@ export function parseOptions(args) {
     throw new Error('--jobs must be a positive integer.');
   }
   return { filter: positionals[0] ?? '', changed: values.changed ?? false, jobs };
-}
-
-export function extractTypescript(markdown) {
-  const lines = [];
-  let capture = false;
-  for (const line of markdown.split(/\r?\n/)) {
-    if (/^```typescript\b/.test(line)) {
-      capture = true;
-    } else if (line === '```') {
-      if (capture) lines.push('');
-      capture = false;
-    } else if (capture) {
-      lines.push(line);
-    }
-  }
-  return lines.join('\n').trimEnd();
 }
 
 export function collectSnippets(projectRoot, { filter = '', changed = false } = {}) {
@@ -64,6 +69,61 @@ export function collectSnippets(projectRoot, { filter = '', changed = false } = 
     .map((file) => ({ name: path.basename(file), code: extractTypescript(fs.readFileSync(file, 'utf8')) }));
 }
 
+/** Every file the build wrote under dist/, keyed by its project-relative path, in name order. */
+function readOutput(workDir) {
+  const distDir = path.join(workDir, 'dist');
+  return new Map(fs.readdirSync(distDir, { recursive: true }).sort()
+    .map((file) => path.join(distDir, file))
+    .filter((file) => fs.statSync(file).isFile())
+    .map((file) => [path.relative(workDir, file), fs.readFileSync(file)]));
+}
+
+const showLine = (line) => (line === undefined ? 'end of file'
+  : JSON.stringify(line.length > 200 ? `${line.slice(0, 200)}…` : line));
+
+/**
+ * The one value proven to change between two builds of an unchanged project
+ * without being a defect: a Table's `super_class` when `extends` names a
+ * platform table (`extends: 'task'`, the SDK's only form for that). The table
+ * plugin writes it as a coalesce reference on `name`, and sdk-api
+ * `context/factory.js` `createReference` gives a reference whose key matches no
+ * project record a new random fallback sys_id on every build. The element
+ * carries the key as an attribute, `<super_class name="task">…</super_class>`,
+ * the shape in which sdk-api `context/parser.js` reads instance XML: coalesce
+ * keys for the lookup, the sys_id only as a fallback. Only that sys_id is
+ * masked; the key, and every other value, must be identical.
+ */
+const SUPER_CLASS_FALLBACK_ID = /(<super_class name="[^"]+">)[0-9a-f]{32}(<\/super_class>)/g;
+const comparable = (content) => (content.includes('<super_class name=')
+  ? Buffer.from(content.toString('utf8').replace(SUPER_CLASS_FALLBACK_ID, '$1<fallback sys_id>$2'))
+  : content);
+
+/**
+ * How the second build's output differs from the first: the files only one of
+ * them wrote, else the first differing file and line. Empty when every file is
+ * identical (after masking SUPER_CLASS_FALLBACK_ID).
+ */
+export function outputDrift(first, second) {
+  const onlyIn = (a, b) => [...a.keys()].filter((file) => !b.has(file));
+  const firstOnly = onlyIn(first, second);
+  const secondOnly = onlyIn(second, first);
+  if (firstOnly.length || secondOnly.length) {
+    return [
+      firstOnly.length ? `only the first build wrote ${firstOnly.join(', ')}` : '',
+      secondOnly.length ? `only the second build wrote ${secondOnly.join(', ')}` : '',
+    ].filter(Boolean).join('; ');
+  }
+  const changed = [...first.keys()].filter((file) => !comparable(first.get(file)).equals(comparable(second.get(file))));
+  if (!changed.length) return '';
+  const [a, b] = [first, second].map((output) => comparable(output.get(changed[0])).toString('utf8').split('\n'));
+  const index = a.findIndex((line, i) => line !== b[i]);
+  const line = index === -1 ? a.length : index;
+  const more = changed.length > 1 ? ` (${changed.length - 1} more file${changed.length > 2 ? 's' : ''} differ)` : '';
+  return line < Math.max(a.length, b.length)
+    ? `${changed[0]} line ${line + 1}: ${showLine(a[line])} became ${showLine(b[line])}${more}`
+    : `${changed[0]} differs${more}`;
+}
+
 async function buildSnippet(snippet, { projectRoot, sdkVersion, workRoot }) {
   if (!snippet.code.trim()) {
     return { name: snippet.name, status: 'skipped', error: 'no typescript block' };
@@ -76,6 +136,15 @@ async function buildSnippet(snippet, { projectRoot, sdkVersion, workRoot }) {
     debug() {},
     warn() {},
     error: (...args) => errors.push(stripVTControlCharacters(format(...args))),
+  };
+  const failed = (error) => ({ name: snippet.name, status: 'failed', error });
+  const diagnostics = () => errors.join('\n') || 'SDK build failed without a diagnostic.';
+  // A new Project per build, as every `now-sdk build` run starts one: the second
+  // build reads the keys file the first one saved.
+  const build = async () => {
+    errors.length = 0;
+    const result = await new Orchestrator(new Project({ rootDir: workDir, fileSystem: fs, logger })).build();
+    return result.success ? readOutput(workDir) : undefined;
   };
   try {
     const scope = snippet.code.match(/^\/\/ App scope: ([a-z0-9_]+)/m)?.[1] ?? 'global';
@@ -92,27 +161,25 @@ async function buildSnippet(snippet, { projectRoot, sdkVersion, workRoot }) {
       dependencies: { '@servicenow/sdk': sdkVersion },
     }));
     fs.writeFileSync(path.join(workDir, 'src', 'fluent', 'snippet.now.ts'), snippet.code);
-    const project = new Project({ rootDir: workDir, fileSystem: fs, logger });
-    const result = await new Orchestrator(project).build();
-    if (!result.success) {
-      return { name: snippet.name, status: 'failed', error: errors.join('\n') || 'SDK build failed without a diagnostic.' };
-    }
-    const unresolved = fs.readdirSync(path.join(workDir, 'dist'), { recursive: true })
-      .map((file) => path.join(workDir, 'dist', file))
-      .find((file) => fs.statSync(file).isFile() && fs.readFileSync(file).includes('Symbol('));
-    return unresolved
-      ? { name: snippet.name, status: 'failed',
-        error: `build wrote an unresolved Symbol(...) value into ${path.relative(workDir, unresolved)}` }
+    const first = await build();
+    if (!first) return failed(diagnostics());
+    const unresolved = [...first].find(([, content]) => content.includes('Symbol('))?.[0];
+    if (unresolved) return failed(`build wrote an unresolved Symbol(...) value into ${unresolved}`);
+    const second = await build();
+    if (!second) return failed(`second build, with the keys the first one generated, failed: ${diagnostics()}`);
+    const drift = outputDrift(first, second);
+    return drift
+      ? failed(`output changed between two builds of the same project (a dead reference): ${drift}`)
       : { name: snippet.name, status: 'passed', error: '' };
   } catch (error) {
-    return { name: snippet.name, status: 'failed', error: stripVTControlCharacters(String(error)) };
+    return failed(stripVTControlCharacters(String(error)));
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 }
 
 export async function validateSnippets(snippets, {
-  projectRoot = PROJECT_ROOT, sdkVersion = '', jobs = DEFAULT_JOBS, onResult = (_result) => {},
+  projectRoot = PROJECT_ROOT, sdkVersion = '', jobs = DEFAULT_JOBS, onResult = () => {},
   signal = new AbortController().signal,
 } = {}) {
   if (!snippets.length) return [];
@@ -187,9 +254,7 @@ export function renderReport(results, sdkVersion, elapsedSeconds) {
 
 async function main() {
   const options = parseOptions(process.argv.slice(2));
-  const sdkVersion = JSON.parse(fs.readFileSync(
-    path.join(PROJECT_ROOT, 'node_modules', '@servicenow', 'sdk', 'package.json'), 'utf8'
-  )).version;
+  const sdkVersion = installedSdkVersion();
   const snippets = collectSnippets(PROJECT_ROOT, options);
   if (!snippets.length) {
     console.log(`No snippets found matching filter: ${options.filter || (options.changed ? '--changed' : 'all')}`);
@@ -216,10 +281,8 @@ async function main() {
     const count = (status) => results.filter((result) => result.status === status).length;
     console.log(`\nResults: ${count('passed')} passed, ${count('failed')} failed, ${count('skipped')} skipped, ${results.length} total (${elapsed.toFixed(2)}s)`);
     if (!options.filter) {
-      const reportFile = path.join(PROJECT_ROOT, 'coverage', 'snippet-validation.md');
-      fs.mkdirSync(path.dirname(reportFile), { recursive: true });
-      fs.writeFileSync(reportFile, renderReport(results, sdkVersion, elapsed));
-      console.log(`Report written: ${path.relative(PROJECT_ROOT, reportFile)}`);
+      const reportFile = writeCoverageReport(PROJECT_ROOT, 'snippet-validation.md', renderReport(results, sdkVersion, elapsed));
+      console.log(`Report written: ${reportFile}`);
     }
     if (count('failed')) process.exitCode = 1;
   } finally {

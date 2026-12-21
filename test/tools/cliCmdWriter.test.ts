@@ -92,13 +92,10 @@ describe('CLICmdWriter', () => {
   }
 });
 
-describe('download_fluent_dependencies metadata', () => {
-  it('advertises honest writer metadata without openWorldHint or a long-running timeoutMs', () => {
-    const command = new DependenciesCommand(new CLICmdWriter());
-    assert.match(command.description, /Does NOT execute the command directly/i);
-    assert.match(command.description, /returns a shell command/i);
-    assert.deepStrictEqual(command.annotations, { readOnlyHint: true, idempotentHint: true });
-    assert.equal(command.timeoutMs, undefined);
+describe('download_fluent_dependencies runner budget', () => {
+  // Its writer metadata (read-only, not open-world) is pinned in toolSurface.test.ts.
+  it('declares no long-running timeoutMs, so it never arms progress heartbeats', () => {
+    assert.equal(new DependenciesCommand(new CLICmdWriter()).timeoutMs, undefined);
   });
 });
 

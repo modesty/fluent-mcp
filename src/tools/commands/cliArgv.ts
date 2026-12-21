@@ -67,6 +67,12 @@ export type FlagConfig =
       negateOnly?: boolean;
     };
 
+/**
+ * Whether an argument value reaches argv: `undefined`, `null` (the "not
+ * provided" that clients send) and `''` are dropped by {@link buildSdkArgv}.
+ */
+export const isSupplied = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
+
 export interface BuildSdkArgvOptions {
   /** Leading CLI entry args (from `resolveSdkCli().baseArgs`). */
   baseArgs: readonly string[];
@@ -107,7 +113,7 @@ export function buildSdkArgv({
 
   for (const [argName, flagConfig] of Object.entries(flags)) {
     const value = args[argName];
-    if (value === undefined || value === null || value === '') continue;
+    if (!isSupplied(value)) continue;
     if (typeof flagConfig === 'string') {
       argv.push(cliOption(flagConfig, value));
     } else if (flagConfig.negateOnly) {

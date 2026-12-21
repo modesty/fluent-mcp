@@ -1,11 +1,10 @@
-# Dashboard filters ('filter' component name NOT verified): a header 'filter' in topLayout drives widgets on every tab, and a tab-scoped 'filter-group' with priority + assigned-to child filters drives only its own tab
+# Dashboard filters ('filter' resolves to its component sys_id as of SDK v4.15.0): a header 'filter' in topLayout drives widgets on every tab, and a tab-scoped 'filter-group' with priority + assigned-to child filters drives only its own tab
 
 ```typescript
 import { Dashboard } from '@servicenow/sdk/core'
 
-// 'filter-group' resolves to its component sys_id (SDK v4.14.0+). Not verified: 'filter' (and 'list-simple') are absent from
-// the SDK build plugin's component name-to-sys_id map, so the build writes them through as literal strings — verify on an
-// instance, or pass the component sys_id instead.
+// 'filter-group' resolves to its component sys_id as of SDK v4.14.0, and 'filter' as of SDK v4.15.0
+// ('226449101138d0dff1abe0e1566c8b2a'; earlier SDKs wrote the name through as a literal string).
 //
 // SDK v4.14.0+ writes componentProps VERBATIM (no SDK defaults merged at build time). Per the filters guide, every data
 // widget that must follow the filters sets followFilters: true + filterConfigurations: '@state.parFilters' explicitly. A filter narrows such a widget when one of

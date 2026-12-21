@@ -41,7 +41,9 @@ CatalogItem({
     categories: [],         // (string | Record<'sc_category'>)[], optional — categories (requires catalogs to be set)
     availableFor: [],       // (string | Record<'user_criteria'>)[], optional — user criteria that can see/order
     notAvailableFor: [],    // (string | Record<'user_criteria'>)[], optional — user criteria excluded from ordering
-    assignedTopics: [],     // (string | Record<'topic'>)[], optional — help topics
+    assignedTopics: [],     // (string | Record<'topic'>)[], optional — taxonomy topics (`topic` sys_ids; written as m2m_connected_content rows).
+                            //   An item with no topic is still created but does NOT appear in the Employee Center (ESC) portal:
+                            //   assign at least one topic here (or in the ESC taxonomy on the instance) for ESC items. Query topic first.
 
     // ─── Variables (inline) ───
     variables: {            // Record<string, VariableType>, optional — inline variable definitions

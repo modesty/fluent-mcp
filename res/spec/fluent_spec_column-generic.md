@@ -5,7 +5,7 @@ GenericColumn({
  active: false, // boolean
  attributes: {}, // object, snake_case name value pairs, see attribute list
  audit: false, // boolean
- choices: {}, // object, snake_case name value pairs, for example { choice_1: { label: 'Choice1' }, choice_2: { label: 'Choice2' } }
+ choices: {}, // object, snake_case name value pairs, for example { choice_1: { label: 'Choice1' }, choice_2: { label: 'Choice2' } } (a ChoiceConfig `label` is optional as of SDK v4.15.0; omitted = no label written)
  columnType: '', // see internal_types list, mandatory
  default: '', // string
  dropdown: 'none', // 'none' | 'dropdown_with_none' | 'suggestion' | 'dropdown_without_none'
@@ -18,7 +18,8 @@ GenericColumn({
 }): GenericColumn // returns a GenericColumn object
 
 // dynamic_value_definition examples (the type is 'calculated_value' | 'dependent_field' | 'choices_from_other_table';
-// there is no 'dynamic_default' type: for a scripted default, set the column's `default: 'javascript:...'`)
+// there is no 'dynamic_default' type: for a scripted default, set the column's `default: 'javascript:...'`, or - SDK v4.15.0+ -
+// set `useDynamicDefault: true` + `dynamicDefault: <sys_filter_option_dynamic Record or sys_id>` on the column, see the Column spec)
 const example1_dynamic_value_definitions = {
    type: "dependent_field", // constant, mandatory; @deprecated: set `dependent: '<column>'` on the column instead
    columnName: get_column_name("") // string, column name from the same table, mandatory

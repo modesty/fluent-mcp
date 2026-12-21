@@ -94,8 +94,7 @@ export class AuthCommand extends BaseCLICommand {
   description = 'List the ServiceNow SDK auth profiles stored on this machine (read-only)';
   arguments: CommandArgument[] = [];
 
-  async execute(args: Record<string, unknown> = {}): Promise<CommandResult> {
-    this.validateArgs(args);
+  protected async run(): Promise<CommandResult> {
     const { command, baseArgs } = resolveSdkCli();
     // Auth profiles are global SDK state, not Fluent-project state, so the
     // installed package directory is a neutral cwd.

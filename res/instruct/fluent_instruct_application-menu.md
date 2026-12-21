@@ -29,3 +29,4 @@ Follow the below instructions for Application Submenu under top Application Menu
 4. `assessment` is link type assessment and is applicable and mandatory only when `link_type` is `ASSESSMENT`.
 5. `name` is table associated to link type and is applicable and mandatory only when `link_type` is `FILTER` or `LIST` or `NEW` or `SEARCH` or `DETAIL`.
 6. `query` is link type arguments and is mandatory only when `link_type` is `DOC_LINK` or `HTML` or `SCRIPT` or `DIRECT`.
+7. `LIST` vs `FILTER` (application-menu-guide, SDK v4.15.0): both set `name` to the table and accept an optional `filter` (default encoded query) and `view_name`. `LIST` opens the list with its records loaded. `FILTER` opens the table's list with only the filter bar shown, so NO records load until the user runs a filter; the module opens empty. Use `FILTER` only when the user should build a query first, never as a way to show a pre-filtered list (use `LIST` with `filter` for that).

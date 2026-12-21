@@ -151,10 +151,13 @@ describe('coding_in_fluent — explain alignment (SDK v4.13.6)', () => {
       assertExcludes(content, 'new LLM providers are selectable by name');
     });
 
-    it('item 11: StateModel enforcement rule and companion Flow, useEsLatest reach, cicd logs', () => {
+    it('item 11: StateModel enforcement rule and companion Flow, useEsLatest reach (corrected for v4.15.0), cicd logs', () => {
       assertIncludes(content, '`STTRMModel.evaluateTransition`');
       assertIncludes(content, 'companion approval `Flow`');
-      assertIncludes(content, '`StateModel`, `AliasTemplate`, `InboundEmailAction`, and `CatalogItem` reject `$meta`');
+      // SDK v4.15.0 added Now.Internal.Meta to StateModel and InboundEmailAction (StateModel.d.ts,
+      // InboundEmailAction.d.ts), so only AliasTemplate and CatalogItem still reject $meta.
+      assertIncludes(content, '`AliasTemplate` and `CatalogItem` reject `$meta` (`StateModel` and `InboundEmailAction` accept it as of SDK v4.15.0)');
+      assertExcludes(content, '`StateModel`, `AliasTemplate`, `InboundEmailAction`, and `CatalogItem` reject `$meta`');
       assertExcludes(content, 'new cross-cutting flag on any API with a server-side script field');
       assertIncludes(content, '`allowConfiguration` (SDK v4.13.3+), `allowNewFields`');
       assertIncludes(content, 'plus `logs` for a single test result');

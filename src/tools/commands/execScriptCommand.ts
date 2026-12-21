@@ -8,7 +8,7 @@ import { parseCliEnvelope, type CliEnvelope } from '../../utils/cliEnvelope.js';
 import { isCredentialStoreFailure } from '../../utils/credentialStore.js';
 import { AUTH_ARGUMENT, SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT } from './sessionAwareCommand.js';
 import { cliOption } from './cliArgv.js';
-import { SELECT_PATH_DOMAIN } from './argValidation.js';
+import { selectArgument } from './argValidation.js';
 import type { ArgumentDomain } from '../../utils/types.js';
 import { CONTROL_CHARACTERS_EXCEPT_LINE_FORMATTING } from '../toolSchema.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
@@ -142,13 +142,10 @@ export class ExecScriptCommand extends SessionAwareCLICommand {
       required: false,
       description: 'Include the instance\'s session log for the run (adds a log array to the envelope, including stack traces).',
     },
-    {
-      name: 'select',
-      type: 'string',
-      required: false,
-      domain: SELECT_PATH_DOMAIN,
-      description: 'Dot/bracket path to extract from the envelope (e.g. "output[0]" or "executionHistoryId"). An unresolved path yields null rather than an error. Applied by this tool to a successful (ok: true) run only; a failed run returns the full envelope. An ok: false result with an errors array identifies a script that ran and threw. If the result leaves execution uncertain, check Script Execution History before retrying.',
-    },
+    selectArgument(
+      'Dot/bracket path to extract from the envelope (e.g. "output[0]" or "executionHistoryId"). An unresolved path yields null rather than an error.',
+      'Applied by this tool to a successful (ok: true) run only; a failed run returns the full envelope. An ok: false result with an errors array identifies a script that ran and threw. If the result leaves execution uncertain, check Script Execution History before retrying.'
+    ),
     AUTH_ARGUMENT,
     DEBUG_ARGUMENT,
   ];
@@ -258,13 +255,7 @@ export class ExecScriptCommand extends SessionAwareCLICommand {
     return runnerTimeoutForWaitMs(this.timeoutMs, args.timeoutMs);
   }
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    try {
-      this.validateArgs(args);
-    } catch (error) {
-      return CommandResultFactory.fromError(error);
-    }
-
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     // Local checks first: a file outside the project is rejected before any auth
     // lookup (lazy validation can spawn the CLI) or instance contact.
     let scriptFile: ScriptFile | undefined;
@@ -313,24 +304,19 @@ export class ExecScriptCommand extends SessionAwareCLICommand {
     signal?: AbortSignal
   ): Promise<CommandResult> {
     // Classify the full SDK response before selection or output bounding.
-    const captured = await this.executeSdkCommand(
-      'exec',
-      args,
-      {
+    const captured = await this.executeSdkCommand(args, {
+      subcommand: 'exec',
+      positionals: scriptSource,
+      flags: {
         scope: '--scope',
         reason: '--reason',
         timeoutMs: '--timeout',
         serverLogs: { flag: '--server-logs' },
         auth: '--auth',
       },
-      scriptSource,
-      signal,
-      {
-        fixedFlags: ['--output=json'],
-        validated: true,
-        processOptions: ENVELOPE_RUN_OPTIONS,
-      }
-    );
+      fixedFlags: ['--output=json'],
+      processOptions: ENVELOPE_RUN_OPTIONS,
+    }, signal);
 
     const envelope = captured.outputTruncated ? undefined : parseCliEnvelope(captured.output);
     const scriptReportedErrors = envelope?.ok === false && Array.isArray(envelope.errors);

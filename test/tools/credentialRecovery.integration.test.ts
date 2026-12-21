@@ -131,7 +131,7 @@ describe('credential-store recovery and path resolution — real SDK CLI', () =>
       const runCheck = async () => {
         SessionManager.getInstance().clearSession();
         const checkCmd = new CheckAuthStatusCommand(async () => {
-          await autoValidateAuthIfConfigured(tm);
+          await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
         });
         const result = await checkCmd.execute();
         assert.equal(result.success, true);
@@ -321,7 +321,7 @@ net.Socket.prototype.connect = function (opts) {
     SessionManager.getInstance().clearSession();
     try {
       const tm = new ToolsManager();
-      const validation = await autoValidateAuthIfConfigured(tm);
+      const validation = await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       assert.equal(validation.status, 'authenticated', validation.message);
       assert.equal(validation.alias, 'unit');
 
@@ -422,7 +422,7 @@ net.Socket.prototype.connect = function (opts) {
     SessionManager.getInstance().clearSession();
     try {
       const tm = new ToolsManager();
-      const validation = await autoValidateAuthIfConfigured(tm);
+      const validation = await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       assert.equal(validation.status, 'validation_error');
       assert.equal(validation.alias, undefined);
       assert.equal(SessionManager.getInstance().getAuthAlias(), undefined);
@@ -434,7 +434,7 @@ net.Socket.prototype.connect = function (opts) {
       // `deploy_fluent_app` without explicit `auth` must propagate the rejection and NOT spawn
       // `now-sdk install` against the CLI default profile (`dev01` -> other.invalid).
       const installCmd = new InstallCommand(new CLIExecutor(new NodeProcessRunner()), async () => {
-        await autoValidateAuthIfConfigured(tm);
+        await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       });
       const deployRes = await installCmd.execute({ workingDirectory: projectDir });
       assert.equal(deployRes.success, false);
@@ -445,14 +445,14 @@ net.Socket.prototype.connect = function (opts) {
       // An alias containing `]` is read verbatim.
       SessionManager.getInstance().clearSession();
       process.env.SN_INSTANCE_URL = 'https://bracket.invalid';
-      const bracketValidation = await autoValidateAuthIfConfigured(tm);
+      const bracketValidation = await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       assert.equal(bracketValidation.status, 'authenticated', bracketValidation.message);
       assert.equal(bracketValidation.alias, 'bad]name');
 
       // A literal `now-sdk` alias is an ordinary alias, not a log line.
       SessionManager.getInstance().clearSession();
       process.env.SN_INSTANCE_URL = 'https://nowsdk.invalid';
-      const nowSdkValidation = await autoValidateAuthIfConfigured(tm);
+      const nowSdkValidation = await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       assert.equal(nowSdkValidation.status, 'authenticated', nowSdkValidation.message);
       assert.equal(nowSdkValidation.alias, 'now-sdk');
 
@@ -460,7 +460,7 @@ net.Socket.prototype.connect = function (opts) {
       // `spoofed` profile is never selected for spoofed.invalid.
       SessionManager.getInstance().clearSession();
       process.env.SN_INSTANCE_URL = 'https://spoofed.invalid';
-      const forgedValidation = await autoValidateAuthIfConfigured(tm);
+      const forgedValidation = await autoValidateAuthIfConfigured(() => tm.listAuthProfiles());
       assert.equal(forgedValidation.status, 'validation_error');
       assert.equal(forgedValidation.alias, undefined);
       assert.equal(SessionManager.getInstance().getAuthAlias(), undefined);

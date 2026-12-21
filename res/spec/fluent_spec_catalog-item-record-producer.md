@@ -18,6 +18,8 @@ CatalogItemRecordProducer({
     categories: [],         // (string | Record<'sc_category'>)[], optional (requires catalogs)
     availableFor: [],       // (string | Record<'user_criteria'>)[], optional
     notAvailableFor: [],    // (string | Record<'user_criteria'>)[], optional
+    assignedTopics: [],     // (string | Record<'topic'>)[], optional — taxonomy topics; without one the producer is not shown in
+                            //   the Employee Center (ESC) portal (service-catalog-guide, SDK v4.15.0)
     variables: {},          // Record<string, VariableType>, optional — inline variable definitions
     variableSets: [],       // { variableSet, order }[], optional — attached VariableSets
     hideSaveAsDraft: false, // boolean, optional

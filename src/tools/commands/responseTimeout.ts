@@ -57,6 +57,29 @@ export function runnerTimeoutForWaitMs(baseMs: number, waitMs: unknown): number 
 }
 
 /**
+ * `now-sdk cicd` `--poll-timeout`: how long, in **milliseconds**, the CLI polls
+ * an operation's progress before giving up (CLI default 900000). A raised value
+ * extends the runner budget ({@link pollingRunnerTimeout}).
+ */
+export const POLL_TIMEOUT_ARGUMENT: CommandArgument = {
+  name: 'pollTimeout',
+  type: 'number',
+  required: false,
+  domain: POSITIVE_INTEGER_DOMAIN,
+  description: 'Milliseconds to poll for completion before giving up. CLI default 900000 (15 minutes). Raising it also extends this tool\'s own process timeout.',
+};
+
+/**
+ * The runner timeout for a CI/CD call that may poll (`--wait`, the CLI
+ * default): the static budget, extended past a caller-raised `pollTimeout`.
+ * With `wait: false` the CLI returns after dispatch, or after one progress
+ * snapshot for `watch`, and ignores `pollTimeout`.
+ */
+export function pollingRunnerTimeout(baseMs: number, args: Record<string, unknown>): number {
+  return args.wait === false ? baseMs : runnerTimeoutForWaitMs(baseMs, args.pollTimeout);
+}
+
+/**
  * The runner timeout for a call that may carry `timeoutSeconds` and
  * `connectTimeoutSeconds`: the command's static budget, extended when the
  * caller asked the CLI to wait longer. One request can spend both waits (the

@@ -43,8 +43,12 @@ function argumentError(arg: CommandArgument, otherwise: (input: unknown) => stri
       : otherwise(issue.input);
 }
 
+/**
+ * Control characters, ESC included: rejected in every plain-text argument, and
+ * in a session auth alias, which must meet the same contract as an explicit `auth`.
+ */
 // eslint-disable-next-line no-control-regex -- control characters are intentionally rejected
-const CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
+export const CONTROL_CHARACTERS = /[\x00-\x1f\x7f]/;
 /**
  * Control characters that are not line formatting (newline, carriage return,
  * tab): rejected in `multilineText` arguments, and in script file content.
@@ -187,21 +191,31 @@ export function buildInputZodSchema(args: CommandArgument[]): z.ZodObject<z.ZodR
   return z.strictObject(buildInputZodShape(args));
 }
 
+/** Each command's compiled input schema, built on its first check. */
+const inputSchemas = new WeakMap<object, z.ZodType>();
+
 /**
  * Check arguments against a command's input schema, for callers that reach a
  * command without the `tools/call` boundary (the internal `AuthCommand`, direct
  * `execute()` calls). The message matches the MCP SDK's own for the same
  * failure, so a rejection reads the same on either path.
- * @param toolName The command name
- * @param schema The command's input schema ({@link buildInputZodSchema})
+ * @param command The command: its name and declared arguments
  * @param values The arguments
  * @throws Error naming every failed argument
  */
-export function assertArguments(toolName: string, schema: z.ZodType, values: Record<string, unknown>): void {
+export function validateCommandArgs(
+  command: { readonly name: string; readonly arguments: CommandArgument[] },
+  values: Record<string, unknown>
+): void {
+  let schema = inputSchemas.get(command);
+  if (!schema) {
+    schema = buildInputZodSchema(command.arguments);
+    inputSchemas.set(command, schema);
+  }
   const result = schema.safeParse(values);
   if (!result.success) {
     const issues = result.error.issues.map((issue) =>
       issue.path.length ? `${issue.path.map(String).join('.')}: ${issue.message}` : issue.message);
-    throw new Error(`Input validation error: Invalid arguments for tool ${toolName}: ${issues.join(', ')}`);
+    throw new Error(`Input validation error: Invalid arguments for tool ${command.name}: ${issues.join(', ')}`);
   }
 }

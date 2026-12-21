@@ -4,6 +4,8 @@
  */
 
 import { getConfig } from '../config.js';
+import { format } from 'node:util';
+import { toError } from './errors.js';
 
 // Log levels enum - RFC 5424 severity level names, which FLUENT_MCP_LOG_LEVEL accepts
 export enum LogLevel {
@@ -30,13 +32,6 @@ const logLevelPriority: Record<string, number> = {
   [LogLevel.ALERT]: 6,
   [LogLevel.EMERGENCY]: 7,
 };
-
-interface LogEntry {
-  timestamp: string;
-  level: LogLevel;
-  message: string;
-  context?: Record<string, unknown>;
-}
 
 /**
  * Read a configured minimum level (`FLUENT_MCP_LOG_LEVEL`): case-insensitive,
@@ -71,66 +66,15 @@ export class Logger {
   }
 
   /**
-   * Determine if a log level should be output based on the current log level
+   * Write one line to stderr when the level is at or above the configured
+   * minimum: `[<ISO timestamp>] [<LEVEL>]: <message> <JSON context>`. All
+   * level-specific methods delegate to this.
    */
-  private shouldLog(level: LogLevel): boolean {
-    return logLevelPriority[level] >= logLevelPriority[this.logLevel];
-  }
-
-  /**
-   * Format a log entry as JSON
-   */
-  private formatLogEntry(
-    level: LogLevel,
-    message: string,
-    context?: Record<string, unknown>
-  ): LogEntry {
-    return {
-      timestamp: new Date().toISOString(),
-      level,
-      message,
-      ...(context ? { context } : {}),
-    };
-  }
-
-  /**
-   * Write directly to stderr (bypasses JSON formatting)
-   */
-  private writeToStderr(message: string): void {
-    process.stderr.write(`${message}\n`);
-  }
-
-  /**
-   * Write a structured log entry to stderr.
-   */
-  private writeLogEntry(entry: LogEntry): void {
-    this.writeToStderr(this.formatForStderr(entry));
-  }
-
-  /**
-   * Render a log entry as a single human-readable stderr line.
-   */
-  private formatForStderr(entry: LogEntry): string {
-    return `[${entry.timestamp}] [${entry.level.toUpperCase()}]: ${entry.message} ${JSON.stringify(
-      entry.context || {}
-    )}`;
-  }
-
-  /**
-   * Core logging method - logs a message at the specified level
-   * All level-specific methods delegate to this
-   */
-  private logAtLevel(
-    level: LogLevel,
-    message: string,
-    context?: Record<string, unknown>,
-  ): void {
-    if (!this.shouldLog(level)) {
-      return;
-    }
-
-    const entry = this.formatLogEntry(level, message, context);
-    this.writeLogEntry(entry);
+  private logAtLevel(level: LogLevel, message: string, context?: Record<string, unknown>): void {
+    if (logLevelPriority[level] < logLevelPriority[this.logLevel]) return;
+    process.stderr.write(
+      `[${new Date().toISOString()}] [${level.toUpperCase()}]: ${message} ${JSON.stringify(context || {})}\n`
+    );
   }
 
   /**
@@ -162,30 +106,32 @@ export class Logger {
   }
 
   /**
-   * Log a message at the error level, with optional error object for stack trace
+   * Log a message at the error level. A thrown value is logged with its name,
+   * message and stack, after the context; a non-Error value is logged as an
+   * Error with its string.
    */
-  public error(
-    message: string,
-    error?: Error,
-    context?: Record<string, unknown>
-  ): void {
-    const errorContext: Record<string, unknown> = {
-      ...(context || {}),
-    };
-
-    if (error) {
-      errorContext.error = {
-        message: error.message,
-        name: error.name,
-        stack: error.stack,
-      };
+  public error(message: string, error?: unknown, context?: Record<string, unknown>): void {
+    const errorContext: Record<string, unknown> = { ...(context || {}) };
+    if (error !== undefined) {
+      const { message: errorMessage, name, stack } = toError(error);
+      errorContext.error = { message: errorMessage, name, stack };
     }
-
     this.logAtLevel(LogLevel.ERROR, message, errorContext);
   }
 }
 
 // Create a singleton logger instance for the application
 const logger = new Logger();
+
+/**
+ * The sink the MCP SDK writes its own diagnostics to (`McpServerOptions.logger`,
+ * MCP SDK 2.5.0+). Its default is `console`, whose `debug` writes to stdout, the
+ * JSON-RPC channel of a stdio server; this routes both levels to the structured
+ * stderr log instead.
+ */
+export const sdkLogger = {
+  debug: (...args: unknown[]): void => logger.debug(format(...args)),
+  warn: (...args: unknown[]): void => logger.warn(format(...args)),
+};
 
 export default logger;

@@ -1,6 +1,6 @@
 import { ArgumentDomain, CommandArgument, CommandResult } from '../../utils/types.js';
-import { AUTH_ARGUMENT, SessionAwareCLICommand } from './sessionAwareCommand.js';
-import { NON_NEGATIVE_INTEGER_DOMAIN, POSITIVE_INTEGER_DOMAIN, SELECT_PATH_DOMAIN } from './argValidation.js';
+import { AUTH_ARGUMENT, SessionAwareCLICommand, machineOutputOptions } from './sessionAwareCommand.js';
+import { NON_NEGATIVE_INTEGER_DOMAIN, POSITIVE_INTEGER_DOMAIN, selectArgument } from './argValidation.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
 
 /**
@@ -112,13 +112,9 @@ export class QueryCommand extends SessionAwareCLICommand {
       domain: POSITIVE_INTEGER_DOMAIN,
       description: 'Per-request timeout in milliseconds for each page fetch. Default 30000.',
     },
-    {
-      name: 'select',
-      type: 'string',
-      required: false,
-      domain: SELECT_PATH_DOMAIN,
-      description: 'Dot/bracket path to extract from the output (SDK v4.10.0+), e.g. "records[0].sys_id". An unresolved path yields null rather than an error. Applied by this tool to a successful (ok: true) envelope only; on a failure the full envelope is returned so the error stays visible (the CLI\'s own --select would print only null).',
-    },
+    selectArgument(
+      'Dot/bracket path to extract from the output (SDK v4.10.0+), e.g. "records[0].sys_id". An unresolved path yields null rather than an error.'
+    ),
     AUTH_ARGUMENT,
     DEBUG_ARGUMENT,
   ];
@@ -135,11 +131,11 @@ export class QueryCommand extends SessionAwareCLICommand {
     }
   }
 
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    return this.executeSdkCommand(
-      'query',
-      args,
-      {
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+    return this.executeSdkCommand(args, {
+      subcommand: 'query',
+      positionals: [args.table as string],
+      flags: {
         query: '--query',
         fields: '--fields',
         limit: '--limit',
@@ -153,13 +149,9 @@ export class QueryCommand extends SessionAwareCLICommand {
         noCount: { flag: '--no-count' },
         queryNoDomain: { flag: '--query-no-domain' },
       },
-      [args.table as string],
-      signal,
-      {
-        fixedFlags: ['--output=json'],
-        requireAuth: true,
-        envelope: { select: args.select },
-      }
-    );
+      // This tool declares no output argument, so the CLI always prints the JSON envelope.
+      ...machineOutputOptions(args),
+      requireAuth: true,
+    }, signal);
   }
 }

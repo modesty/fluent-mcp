@@ -1,7 +1,7 @@
 import { McpServer, ResourceNotFoundError, ResourceTemplate } from '@modelcontextprotocol/server';
 import type { ReadResourceResult, Resource, Variables } from '@modelcontextprotocol/server';
 import { ResourceCatalog } from './resourceCatalog.js';
-import { CommandResultFactory, ResourceType } from '../utils/types.js';
+import { ResourceType } from '../utils/types.js';
 import logger from '../utils/logger.js';
 
 const MIME_TYPE = 'text/markdown';
@@ -16,6 +16,8 @@ interface ResourceKind {
   title: string;
   /** Label used in "not found" messages */
   label: string;
+  /** What each listed resource is, in its `resources/list` title */
+  listTitle: string;
 }
 
 /**
@@ -29,6 +31,7 @@ const RESOURCE_KINDS: readonly ResourceKind[] = [
     uriTemplate: 'sn-spec://{metadataType}',
     title: 'Fluent (ServiceNow SDK) API Specification',
     label: 'API specification',
+    listTitle: 'API Specification',
   },
   {
     resourceType: ResourceType.INSTRUCT,
@@ -36,6 +39,7 @@ const RESOURCE_KINDS: readonly ResourceKind[] = [
     uriTemplate: 'sn-instruct://{metadataType}',
     title: 'Fluent (ServiceNow SDK) Instructions',
     label: 'Instructions',
+    listTitle: 'Instructions',
   },
   {
     resourceType: ResourceType.SNIPPET,
@@ -43,6 +47,7 @@ const RESOURCE_KINDS: readonly ResourceKind[] = [
     uriTemplate: 'sn-snippet://{metadataType}/{snippetId}',
     title: 'Fluent (ServiceNow SDK) Code Snippet',
     label: 'Snippet',
+    listTitle: 'Code Snippet',
   },
 ];
 
@@ -100,30 +105,21 @@ export class ResourceManager {
     // Each kind lists only the types that have that kind of resource: an instruct
     // listing built from the spec types would advertise URIs that read as not found.
     const types = await this.resourceCatalog.listMetadataTypes(kind.resourceType);
-    switch (kind.resourceType) {
-      case ResourceType.SPEC:
-        return types.map((type) => ({
-          uri: `sn-spec://${type}`,
-          name: `sn-spec-${type}`,
-          title: `${type} API Specification for Fluent (ServiceNow SDK)`,
-        }));
-      case ResourceType.INSTRUCT:
-        return types.map((type) => ({
-          uri: `sn-instruct://${type}`,
-          name: `sn-instruct-${type}`,
-          title: `${type} Instructions for Fluent (ServiceNow SDK)`,
-        }));
-      case ResourceType.SNIPPET: {
-        const perType = await Promise.all(types.map(async (type) =>
-          (await this.resourceCatalog.listSnippets(type)).map((id) => ({
-            uri: `sn-snippet://${type}/${id}`,
-            name: `sn-snippet-${type}-${id}`,
-            title: `${type} Code Snippet ${id} for Fluent (ServiceNow SDK)`,
-          }))
-        ));
-        return perType.flat();
-      }
+    if (kind.resourceType !== ResourceType.SNIPPET) {
+      return types.map((type) => ({
+        uri: `${kind.scheme}://${type}`,
+        name: `${kind.scheme}-${type}`,
+        title: `${type} ${kind.listTitle} for Fluent (ServiceNow SDK)`,
+      }));
     }
+    const perType = await Promise.all(types.map(async (type) =>
+      (await this.resourceCatalog.listSnippets(type)).map((id) => ({
+        uri: `${kind.scheme}://${type}/${id}`,
+        name: `${kind.scheme}-${type}-${id}`,
+        title: `${type} ${kind.listTitle} ${id} for Fluent (ServiceNow SDK)`,
+      }))
+    ));
+    return perType.flat();
   }
 
   /**
@@ -137,7 +133,7 @@ export class ResourceManager {
     const result = await this.resourceCatalog
       .getResource(kind.resourceType, variable(variables, 'metadataType'), snippetId)
       .catch((error: unknown) => {
-        logger.error('Error reading resource', CommandResultFactory.normalizeError(error), { uri: uri.href });
+        logger.error('Error reading resource', error, { uri: uri.href });
         throw error;
       });
 

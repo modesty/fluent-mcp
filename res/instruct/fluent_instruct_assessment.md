@@ -54,7 +54,13 @@ Always reference the Assessment API specifications for more details.
 19. **Cross-cutting properties.**
     - `Assessment` accepts `protectionPolicy`, which is written as `sys_policy` on every generated row, including the business rules.
     - It accepts `$override`, which applies to the root row only. A `sys_domain` override is ignored with a warning; set the domain with `domain` / `domainPath` instead.
-    - **SDK v4.14.0 — `domain` and `domainPath`** (defaults `'global'` and `'/'`) put the assessment and every nested category, metric and answer definition in a domain. For a non-global domain always set both: the build does not enforce `domainPath`, and `domain` alone silently writes `'/'`. The release note's "improved support for setting domain" is exactly these two new properties.
+    - **SDK v4.14.0 — `domain` and `domainPath`** (defaults `'global'` and `'/'`) put the assessment and every nested category, metric and answer definition in a domain. For a non-global domain always set both: the build does not enforce `domainPath`, and `domain` alone silently writes `'/'`. The release note's "improved support for setting domain" is exactly these two new properties. The SDK v4.14.4/4.15.0 change that stops transform from emitting `sys_domain_path` applies to generic `Record()` output only. `Assessment` still writes `domainPath` as `sys_domain_path` on every row (verified on a 4.15.0 build).
     - It does **not** accept `$meta` (no `installMethod`, no `useEsLatest`).
     - Categories and metrics accept only `$id`.
     - Skip redundant defaults (`active: true`, `order: 100`, `weight: 10`).
+20. **Do not script assessment scoring (assessment-guide, SDK v4.15.0 docs).** The framework normalizes each answer, applies category and metric `weight`, and scales the result by `scaleFactor` according to `scoringType` when an instance is completed. The built-in scorecard and decision matrix read those results directly.
+    - Never add a `BusinessRule`, `ScriptInclude` or `ScheduledScript`, on `asmt_assessment_instance`, `asmt_metric_result` or the target `table`, that computes, totals, averages or normalizes scores.
+    - Never add custom tables, columns or scripts that store or roll up scores.
+    - When scores come out wrong, tune `scoringType`, `scaleFactor`, `weight`, `normalizationInput` or the `correctAnswer*` properties. Segment the scorecard with `filterField`, `filterCondition` and `defaultMatrixFilter`.
+    - Compare scores across records (e.g. per assignment group) with a report or Performance Analytics indicator on the results.
+    - The only supported scoring-adjacent scripts are a metric's `method: 'script'` and `'defaultAnswerFromScript'` (see 13). They compute one question's answer, not a score.

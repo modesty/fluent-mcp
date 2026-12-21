@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { configFixture, loggerFixture, sdkCliFixture } from '../support/fixtures.js';
-import type { CommandProcessor, CommandResult } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, type MockProcessor } from '../support/fixtures.js';
+import { assertFailed } from '../support/results.js';
 
 // AuthCommand reads the neutral project root from config and resolves the
 // bundled SDK CLI; both, and the logger, are replaced with fixtures.
@@ -16,16 +16,9 @@ mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
 
 const { AuthCommand, LIST_PROFILES_SCRIPT, parseAuthProfiles } = await import('../../src/tools/commands/authCommand.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
 // configFixture().getProjectRootPath() returns this neutral root; AuthCommand uses it as cwd.
 const PROJECT_ROOT = '/test';
 
-type ProcessFn = CommandProcessor['process'];
-
-function createMockProcessor() {
-  const processFn = mock.fn<ProcessFn>(async () => ({ success: true, output: '', exitCode: 0 }) as CommandResult);
-  return { process: processFn } satisfies CommandProcessor;
-}
 
 /**
  * A stub install layout: `<root>/node_modules/@servicenow/sdk/bin/index.js` beside
@@ -70,15 +63,15 @@ async function runScript(root: string) {
 
 describe('AuthCommand', () => {
   let authCommand: InstanceType<typeof AuthCommand>;
-  let processor: ReturnType<typeof createMockProcessor>;
+  let processor: MockProcessor;
 
   beforeEach(() => {
-    processor = createMockProcessor();
+    processor = processorFixture({ success: true, output: '', exitCode: 0 });
     authCommand = new AuthCommand(processor);
   });
 
   it('runs the profile reader script with the bundled SDK bin, from the neutral package directory', async () => {
-    const result = await authCommand.execute();
+    const result = await authCommand.execute({});
 
     assert.equal(processor.process.mock.callCount(), 1);
     const [command, argv, cwd, timeoutMs, signal] = processor.process.mock.calls[0].arguments;
@@ -95,7 +88,7 @@ describe('AuthCommand', () => {
   for (const args of [{ add: 'https://dev.service-now.com' }, { debug: true }]) {
     it(`accepts no arguments: rejects ${Object.keys(args)[0]}`, async () => {
       // The internal AuthCommand is held to the same strict schema as tools/call.
-      await assert.rejects(authCommand.execute(args), /Input validation error/);
+      assertFailed(await authCommand.execute(args), /Input validation error/);
       assert.equal(processor.process.mock.callCount(), 0);
     });
   }

@@ -4,7 +4,7 @@ import { AuthValidationResult } from '../types.js';
 /**
  * Interface for session data
  */
-export interface SessionData {
+interface SessionData {
   /** The current working directory for the Fluent SDK operations */
   workingDirectory?: string;
   /** The authentication alias to use for ServiceNow instance operations */
@@ -35,14 +35,6 @@ export class SessionManager {
       SessionManager.instance = new SessionManager();
     }
     return SessionManager.instance;
-  }
-
-  /**
-   * Reset the session data to empty state
-   */
-  private resetSession(): void {
-    this.sessionData = {};
-    logger.debug('Session data reset');
   }
 
   /**
@@ -100,7 +92,7 @@ export class SessionManager {
    * Clear the session data
    */
   public clearSession(): void {
-    this.resetSession();
+    this.sessionData = {};
     logger.debug('Session data cleared');
   }
 }

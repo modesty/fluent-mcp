@@ -17,6 +17,7 @@ import type { TestContext } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { CommandProcessor, CommandResult } from '../../src/utils/types.js';
 
 /** Mirrors src/utils/logger.ts LogLevel values (string enum). */
 const LOG_LEVEL = {
@@ -48,8 +49,9 @@ export const TEST_CONFIG = {
 };
 
 /**
- * Logger replacement for the default `logger` export. Every level is a mock.fn
- * so tests can assert on calls.
+ * Logger replacement for the default `logger` export and the named `sdkLogger`
+ * (the MCP SDK's diagnostics sink). Every level is a mock.fn so tests can
+ * assert on calls.
  */
 export function loggerFixture() {
   const logger = {
@@ -59,11 +61,13 @@ export function loggerFixture() {
     warn: mock.fn(),
     error: mock.fn(),
   };
+  const sdkLogger = { debug: mock.fn(), warn: mock.fn() };
   return {
     logger,
+    sdkLogger,
     mockOptions: {
       defaultExport: logger,
-      namedExports: { LogLevel: LOG_LEVEL },
+      namedExports: { LogLevel: LOG_LEVEL, sdkLogger },
     },
   };
 }
@@ -87,6 +91,9 @@ export function configFixture(overrides: Partial<typeof TEST_CONFIG> = {}) {
   };
 }
 
+/** The bundled CLI entry {@link sdkCliFixture} resolves: the first argv entry of every SDK command. */
+export const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
+
 /**
  * SDK CLI resolution replacement. Resolves to a deterministic invocation so
  * command tests assert stable argv. Production resolution is covered by the
@@ -95,7 +102,7 @@ export function configFixture(overrides: Partial<typeof TEST_CONFIG> = {}) {
 export function sdkCliFixture() {
   const resolveSdkCli = mock.fn(() => ({
     command: process.execPath,
-    baseArgs: ['/test/node_modules/@servicenow/sdk/bin/index.js'],
+    baseArgs: [SDK_BIN],
   }));
   const resetSdkCliCache = mock.fn();
   return {
@@ -105,6 +112,41 @@ export function sdkCliFixture() {
       namedExports: { resolveSdkCli, resetSdkCliCache },
     },
   };
+}
+
+/**
+ * SessionManager replacement: `getInstance()` always returns one session whose
+ * methods are all mock.fn, so a test re-points a getter with
+ * `session.getAuthAlias.mock.mockImplementation(...)`.
+ * @param defaults What the getters return until a test changes them
+ */
+export function sessionFixture(defaults: { workingDirectory?: string; authAlias?: string } = {}) {
+  const session = {
+    getWorkingDirectory: mock.fn((): string | undefined => defaults.workingDirectory),
+    setWorkingDirectory: mock.fn((_directory: string): void => undefined),
+    getAuthAlias: mock.fn((): string | undefined => defaults.authAlias),
+    setAuthAlias: mock.fn((_alias: string): void => undefined),
+    getAuthValidationResult: mock.fn((): unknown => undefined),
+    setAuthValidationResult: mock.fn((_result: unknown): void => undefined),
+  };
+  const getInstance = mock.fn(() => session);
+  return {
+    session,
+    getInstance,
+    mockOptions: { namedExports: { SessionManager: { getInstance } } },
+  };
+}
+
+/** A command processor whose `process` is a native mock (see {@link processorFixture}). */
+export type MockProcessor = { process: ReturnType<typeof mock.fn<CommandProcessor['process']>> };
+
+/**
+ * A command processor that records each call and resolves to a copy of
+ * `result`, so a command that edits its result cannot change the next one.
+ * @param result What every call returns (default: a successful run printing "ok")
+ */
+export function processorFixture(result: CommandResult = { success: true, output: 'ok', exitCode: 0 }): MockProcessor {
+  return { process: mock.fn<CommandProcessor['process']>(async () => ({ ...result })) };
 }
 
 /**

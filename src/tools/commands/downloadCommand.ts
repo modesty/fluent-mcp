@@ -2,11 +2,7 @@ import { CommandArgument, CommandResult } from '../../utils/types.js';
 import { AUTH_ARGUMENT, SOURCE_ARGUMENT, SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT } from './sessionAwareCommand.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
 import { assertNotOption } from './cliArgv.js';
-import {
-  CONNECT_TIMEOUT_ARGUMENT,
-  RESPONSE_TIMEOUT_ARGUMENT,
-  runnerTimeoutForResponseTimeout,
-} from './responseTimeout.js';
+import { CONNECT_TIMEOUT_ARGUMENT, RESPONSE_TIMEOUT_ARGUMENT } from './responseTimeout.js';
 
 /**
  * Command to download application metadata from a ServiceNow instance
@@ -49,23 +45,17 @@ export class DownloadCommand extends SessionAwareCLICommand {
     if (typeof args.directory === 'string') assertNotOption(args.directory, 'directory');
   }
 
-  protected resolveTimeoutMs(args: Record<string, unknown>): number {
-    return runnerTimeoutForResponseTimeout(this.timeoutMs, args.timeoutSeconds, args.connectTimeoutSeconds);
-  }
-
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    return this.executeSdkCommand(
-      'download',
-      args,
-      {
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+    return this.executeSdkCommand(args, {
+      subcommand: 'download',
+      positionals: [args.directory as string],
+      flags: {
         source: '--source',
         auth: '--auth',
         incremental: { flag: '--incremental' },
         timeoutSeconds: '--timeout',
         connectTimeoutSeconds: '--connect-timeout',
       },
-      [args.directory as string],  // positional argument
-      signal
-    );
+    }, signal);
   }
 }

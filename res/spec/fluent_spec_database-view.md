@@ -4,7 +4,8 @@
 import { DatabaseView } from '@servicenow/sdk/core'
 
 // Creates a Database View. Child records land in sys_db_view_table (one per `tables` entry) and
-// sys_db_view_table_field (one per `fields` entry; the build copies the parent's `table` onto each field row).
+// sys_db_view_table_field (one per `fields` entry; the build copies the parent's `table` onto each field row unless the
+// field sets its own `table`, SDK v4.15.0+).
 // The return value is the config itself, NOT a table-branded reference: consumers (dashboards, reports,
 // field styles) reference the view by its `name` string.
 DatabaseView({
@@ -44,8 +45,13 @@ DatabaseView({
         { $id: Now.ID['view_inc_short_description'], field: 'short_description' },
         { $id: Now.ID['view_inc_caller_id'], field: 'caller_id' }, // referenced by usr's whereClause below, so listed
         { $id: Now.ID['view_inc_assignment_group'], field: 'assignment_group' }, // referenced by grp's whereClause below
+        // { $id: Now.ID['view_inc_priority'], field: 'priority', table: 'task' },
+        //   table: TableName | string, optional (SDK v4.15.0+) - the table STORED on this sys_db_view_table_field row
+        //   (default: the enclosing entry's `table`). Set it only to PRESERVE a different stored value, e.g. a parent table
+        //   (transform emits it then; removing it makes the next build write the joined table). `field` is still a column of
+        //   the joined `table`, and its autocomplete follows that table, not this one
       ],
-      // NOT accepted on a field entry: an alias / display name, a `name`, or a `table` — only `$id` + `field`
+      // NOT accepted on a field entry: an alias / display name or a `name` — only `$id` + `field` (+ the optional `table` above)
     },
     {
       $id: Now.ID['view_usr'],

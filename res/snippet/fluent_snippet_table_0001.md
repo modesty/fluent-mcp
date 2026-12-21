@@ -43,7 +43,8 @@ export const x_snc_example_to_do = Table({
         }),
         dynamic2: StringColumn({
             // Scripted default: a `javascript:` default value is evaluated when a record is created
-            // (dynamicValueDefinitions has no 'dynamic_default' type)
+            // (dynamicValueDefinitions has no 'dynamic_default' type; for a sys_filter_option_dynamic default use
+            // `useDynamicDefault: true` + `dynamicDefault` (SDK v4.15.0+), see the column spec)
             default: 'javascript:gs.getUserDisplayName()',
         }),
         dynamic3: StringColumn({

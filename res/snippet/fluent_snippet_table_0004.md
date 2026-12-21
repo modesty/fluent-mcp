@@ -47,7 +47,8 @@ export const fx_configuration = Table({
             label: 'Conversion Rate Table',
             attributes: { tableChoicesScript: 'global.CurrencyConversionTableList', allow_public: true },
             hint: 'The rate table used for conversions',
-            dynamicValueDefinitions: { type: 'dynamic_default' },
+            // A dynamic default is `useDynamicDefault: true` + `dynamicDefault` (SDK v4.15.0+, a sys_filter_option_dynamic
+            // Record or sys_id). There is no `dynamicValueDefinitions` type 'dynamic_default': that object wrote nothing.
         }),
         reference_currency: ReferenceColumn({
             label: 'Reference Currency',

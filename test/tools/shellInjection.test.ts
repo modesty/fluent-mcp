@@ -16,51 +16,34 @@ import os from 'node:os';
 import path from 'node:path';
 import { optionValue } from '../support/argv.js';
 import { assertNotCalled } from '../support/mockAssertions.js';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
+import { assertFailed } from '../support/results.js';
 
 const WORKING_DIR = tempProjectDir('working-dir');
-
-// Session replacement: commands resolve their working directory from the
-// initialized session, which this suite pins to a fixed path.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => WORKING_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
 
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/config.js', configFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+// Session replacement: commands resolve their working directory from the
+// initialized session, which this suite pins to a fixed path.
+mock.module('../../src/utils/sessionManager.js', sessionFixture({ workingDirectory: WORKING_DIR }).mockOptions);
 
 const { DownloadCommand } = await import('../../src/tools/commands/downloadCommand.js');
 const { TransformCommand } = await import('../../src/tools/commands/transformCommand.js');
 const { NodeProcessRunner } = await import('../../src/tools/processors/processRunner.js');
 
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
-
 describe('Shell-free arg handling for free-string paths (H1)', () => {
-  let mockProcessor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let mockProcessor: MockProcessor;
 
   beforeEach(() => {
-    mockProcessor = {
-      process: mock.fn<ProcessFn>(async () => ({ success: true, output: 'ok', exitCode: 0 })),
-    };
+    mockProcessor = processorFixture();
   });
 
   describe('correctness — a leading dash', () => {
     it('download rejects a positional directory that begins with "-"', async () => {
       const command = new DownloadCommand(mockProcessor);
 
-      await assert.rejects(command.execute({ directory: '--incremental' }), /Argument 'directory' must not begin with "-"/);
+      assertFailed(await command.execute({ directory: '--incremental' }), /Argument 'directory' must not begin with "-"/);
       assertNotCalled(mockProcessor.process);
     });
 
@@ -105,8 +88,8 @@ describe('Shell-free arg handling for free-string paths (H1)', () => {
 
     it('rejects a newline in a path (control characters are never valid)', async () => {
       const value = 'a\nrm -rf /';
-      await assert.rejects(new TransformCommand(mockProcessor).execute({ from: value }), /Invalid characters in argument 'from': control characters are not allowed/);
-      await assert.rejects(new DownloadCommand(mockProcessor).execute({ directory: value }), /Invalid characters in argument 'directory'/);
+      assertFailed(await new TransformCommand(mockProcessor).execute({ from: value }), /Invalid characters in argument 'from': control characters are not allowed/);
+      assertFailed(await new DownloadCommand(mockProcessor).execute({ directory: value }), /Invalid characters in argument 'directory'/);
       assertNotCalled(mockProcessor.process);
     });
   });

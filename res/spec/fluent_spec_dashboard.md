@@ -1,4 +1,4 @@
-# **Context:** Dashboard API spec: Used to create a ServiceNow Platform Analytics Dashboard (`par_dashboard`) — a configurable analytics and reporting page organized into tabs with positioned widgets. Every widget binds its data inline through `componentProps` (no separate report record). Dashboards can be linked to Workspaces via visibility rules. Layout, per-widget `componentProps` shapes, and filters below are documented in SDK v4.13.x guides (`dashboard-guide`, `dashboard-filters-guide`). **SDK v4.14.0 changed the build:** `componentProps` is now written **verbatim** — the SDK's widget defaults are no longer merged under it at build time. Install still fills in the component's remaining default keys, so a partial object is fine; set `followFilters` + `filterConfigurations` explicitly on filter-following widgets, as the filters guide says. 4.14.0 also adds the widget `name` and resolves `'filter-group'` to its component sys_id.
+# **Context:** Dashboard API spec: Used to create a ServiceNow Platform Analytics Dashboard (`par_dashboard`) — a configurable analytics and reporting page organized into tabs with positioned widgets. Every widget binds its data inline through `componentProps` (no separate report record). Dashboards can be linked to Workspaces via visibility rules. Layout, per-widget `componentProps` shapes, and filters below are documented in SDK v4.13.x guides (`dashboard-guide`, `dashboard-filters-guide`). **SDK v4.14.0 changed the build:** `componentProps` is now written **verbatim** — the SDK's widget defaults are no longer merged under it at build time. Install still fills in the component's remaining default keys, so a partial object is fine; set `followFilters` + `filterConfigurations` explicitly on filter-following widgets, as the filters guide says. 4.14.0 also adds the widget `name` and resolves `'filter-group'` to its component sys_id. **SDK v4.15.0** adds `'filter'` and `'list-simple'` to the component names the build resolves, and fixes the malformed `'indicator-scorecard'` id, so every listed name now resolves to a valid 32-hex component sys_id.
 
 ```typescript
 import { Dashboard } from '@servicenow/sdk/core'
@@ -70,16 +70,19 @@ Dashboard({
     // Time trend:          'column' | 'line' | 'spline' | 'area' | 'scatter' | 'step'
     // Two dimensions:      'heatmap' | 'pivot-table' | 'bubble' | 'boxplot'
     // Single value:        'single-score' | 'dial' | 'gauge'
-    // Other data:          'geomap' | 'list' | 'calendar-report' ('indicator-scorecard' resolves to a MALFORMED id — see below)
+    // Other data:          'geomap' | 'list' | 'list-simple' (SDK v4.15.0+) | 'calendar-report' | 'indicator-scorecard'
     // Static:              'heading' | 'rich-text' | 'image'
     // Legacy:              'compatibility-mode-widget'
     // string               — any other component, by its 32-character sys_id
     //
-    // Filters:             'filter-group' (SDK v4.14.0+ resolves it to sys_id 'ba8b5fa922351c2027c524c91a134bf2')
+    // Filters:             'filter' (SDK v4.15.0+, sys_id '226449101138d0dff1abe0e1566c8b2a') |
+    //                      'filter-group' (SDK v4.14.0+, sys_id 'ba8b5fa922351c2027c524c91a134bf2')
     //
-    // Documented in SDK v4.13.x guides but NOT verified: 'filter', 'list-simple'. Both are absent from the SDK build plugin's
-    // component name-to-sys_id map, so the build writes them through as literal strings — verify on an instance, or pass the
-    // component sys_id instead.
+    // SDK v4.15.0 build plugin map (verified in dashboard-component-resolver.js; all 30 ids are 32-hex): 'list-simple' ->
+    // '2b1c080881e05dc63b917044290b233f', 'filter' -> '226449101138d0dff1abe0e1566c8b2a', 'indicator-scorecard' ->
+    // '9d31ba4d773ce32ef350d4555b673f6e'. Before v4.15.0 'filter' and 'list-simple' were written through as literal strings
+    // (a 'list-simple' widget installed broken) and 'indicator-scorecard' mapped to a malformed 33-character id; rebuild such
+    // dashboards on v4.15.0, or keep passing the sys_id (a 32-hex value is written as-is either way).
 
     // ─── componentProps by widget family (documented in SDK v4.13.x guides) ───
     // Shared header & border keys (every chart/score/list widget; not heading/rich-text/filter):
@@ -109,17 +112,16 @@ Dashboard({
     // 'dial' / 'gauge': metrics only, plus minValue / maxValue (the arc is a fixed half-circle).
     // 'geomap': groupBy a location field (isChoice: false); mapSysId = a sys_report_map sys_id
     //   (default World '93b8a3a2d7101200bd4a4ebfae61033a'); match the map to the grouped values' granularity.
-    // 'indicator-scorecard': SDK BUG (4.14.0 and earlier) — the build plugin maps this name to the malformed 33-character
-    //   id '9d31ba4d773ce32ef350d4A555b673f6e' (a stray 'A'), which deploys as a broken component reference. Pass the
-    //   macroponent sys_id instead: component: '9d31ba4d773ce32ef350d4555b673f6e' ("Indicator scorecard" in
-    //   sys_ux_macroponent, verified on an instance); a 32-hex sys_id is written as-is.
+    // 'indicator-scorecard': the name resolves correctly as of SDK v4.15.0 ('9d31ba4d773ce32ef350d4555b673f6e', the
+    //   "Indicator scorecard" sys_ux_macroponent). SDK v4.14.3 and earlier mapped it to the malformed 33-character id
+    //   '9d31ba4d773ce32ef350d4A555b673f6e' (a stray 'A'), a broken component reference; on those versions pass the sys_id.
     //   Platform Analytics indicators, not dataSources wiring —
     //   scorecardType 'list' | 'pivot'; sourceType '1' (indicators: [{ id /* pa_indicators sys_id */, label }]) |
     //   '0' (query on the indicator table) | '2' (indicatorGroup sys_id); breakdowns: [{ breakdownId /* pa_breakdowns sys_id */, ... }];
     //   metrics: { fields: ['lastScore', 'trend'], multiScore: {...} }; aggregateId 'default' or a PA aggregate sys_id.
     // 'list': aggregation-capable, wired like charts (dataSources, metrics, groupByField) plus table and columns;
     //   title headerTitle; show* toggles (showLinks, showViewAll, showColumnSorting, ...); wrapCellContent; limit.
-    // 'list-simple' (component name not verified, see above): flat filtered table — table, query, fixedQuery, columns, limit, maxColumns;
+    // 'list-simple' (name resolves as of SDK v4.15.0): flat filtered table — table, query, fixedQuery, columns, limit, maxColumns;
     //   title listTitle (headerTitle is ignored); inverted hide* toggles (hideLinks, hideViewAll, ...); wordWrap. No dataSources/metrics.
     // Both lists: columns is ONE comma-separated string ('number,short_description,state'), not an array;
     //   no sort prop — sort in the query with ^ORDERBYDESC<field> (or ^ORDERBY<field>), never a bare ^ORDERBY.
@@ -129,7 +131,7 @@ Dashboard({
     // 'rich-text': { html }. 'image': { src: '/<db_image name, with extension>' } (same-origin image).
     // Unresolvable sys_ids (mapSysId, indicator/breakdown ids) deploy without error and render an empty widget.
 
-    // ─── Filters (documented in SDK v4.13.x guides; 'filter' component name not verified, see above) ───
+    // ─── Filters (documented in SDK v4.13.x guides; the 'filter' component name resolves as of SDK v4.15.0) ───
     // 'filter' componentProps:
     //   filterName, filterComponentType: 'multiselect' | 'singleselect' | 'date', isDashboard: true,
     //   datasource: { type, payload }   // SINGULAR, lowercase — where the selectable options come from (not dataSources)

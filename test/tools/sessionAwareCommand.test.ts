@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { assertCalledWith, assertNotCalled } from '../support/mockAssertions.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { configFixture, loggerFixture, sdkCliFixture, tempProjectDir } from '../support/fixtures.js';
-import type { CommandProcessor, CommandResult } from '../../src/utils/types.js';
+import { configFixture, loggerFixture, processorFixture, SDK_BIN, sdkCliFixture, sessionFixture, tempProjectDir, type MockProcessor } from '../support/fixtures.js';
+import type { CommandResult } from '../../src/utils/types.js';
 
 const EXPLICIT_DIR = tempProjectDir('explicit');
 const SESSION_DIR = tempProjectDir('session');
@@ -12,14 +12,7 @@ const CONFIGURED_DIR = tempProjectDir('configured');
 
 // Session replacement: the working-directory chain reads the initialized session
 // first, so each test pins what the session reports.
-const session = {
-  getWorkingDirectory: mock.fn((): string | undefined => SESSION_DIR),
-  setWorkingDirectory: mock.fn(),
-  getAuthAlias: mock.fn((): string | undefined => undefined),
-  setAuthAlias: mock.fn(),
-  getAuthValidationResult: mock.fn(),
-  setAuthValidationResult: mock.fn(),
-};
+const { session, mockOptions: sessionMockOptions } = sessionFixture({ workingDirectory: SESSION_DIR });
 
 // getConfig supplies the FLUENT_MCP_WORKING_DIR rung of the chain; each test sets
 // the configuration it needs.
@@ -32,31 +25,25 @@ function setConfig(value: Record<string, unknown>): void {
 mock.module('../../src/config.js', config.mockOptions);
 mock.module('../../src/utils/logger.js', loggerFixture().mockOptions);
 mock.module('../../src/utils/sdkCli.js', sdkCliFixture().mockOptions);
-mock.module('../../src/utils/sessionManager.js', {
-  namedExports: { SessionManager: { getInstance: () => session } },
-});
+mock.module('../../src/utils/sessionManager.js', sessionMockOptions);
 
 const { SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT } = await import(
   '../../src/tools/commands/sessionAwareCommand.js'
 );
-
-const SDK_BIN = '/test/node_modules/@servicenow/sdk/bin/index.js';
-
-type ProcessFn = CommandProcessor['process'];
 
 class TestSessionAwareCommand extends SessionAwareCLICommand {
   name = 'test_command';
   description = 'Test command for session-aware commands';
   arguments = [WORKING_DIRECTORY_ARGUMENT];
 
-  async execute(args: Record<string, unknown>): Promise<CommandResult> {
-    return this.executeSdkCommand('test', args);
+  protected async run(args: Record<string, unknown>): Promise<CommandResult> {
+    return this.executeSdkCommand(args, { subcommand: 'test' });
   }
 }
 
 describe('SessionAwareCLICommand working-directory resolution', () => {
   let command: TestSessionAwareCommand;
-  let processor: { process: ReturnType<typeof mock.fn<ProcessFn>> };
+  let processor: MockProcessor;
 
   /** Asserts the processor ran once, in `cwd`, with no timeout or signal. */
   function assertRanIn(cwd: string): void {
@@ -70,13 +57,7 @@ describe('SessionAwareCLICommand working-directory resolution', () => {
 
   beforeEach(() => {
     session.getWorkingDirectory.mock.resetCalls();
-    processor = {
-      process: mock.fn<ProcessFn>(async () => ({
-        success: true,
-        output: 'ok',
-        exitCode: 0,
-      })),
-    };
+    processor = processorFixture();
     command = new TestSessionAwareCommand(processor);
     session.getWorkingDirectory.mock.mockImplementation(() => SESSION_DIR);
     setConfig({

@@ -2,11 +2,11 @@
 
 An [MCP server](https://modelcontextprotocol.io) and AI skill suite that brings [ServiceNow Fluent SDK](https://www.servicenow.com/docs/bundle/yokohama-application-development/page/build/servicenow-sdk/concept/servicenow-fluent.html) (`@servicenow/sdk`) capabilities, API specifications, code snippets, and security reviews to AI-assisted development environments.
 
-Built for [@servicenow/sdk@v4.14.3](https://github.com/ServiceNow/sdk/releases/tag/v4.14.3).
+Built for [@servicenow/sdk@v4.15.0](https://github.com/ServiceNow/sdk/releases/tag/v4.15.0).
 
 ## Key Features
 
-- **16 MCP Tools** — 14 ServiceNow SDK CLI command tools (`sdk_info`, `init`, `build`, `deploy`, `transform`, `dependencies`, `download`, `clean`, `pack`, `explain`, `query`, `cicd_fluent_app`, `cicd_fluent_test`, `fluent_exec_script`) plus 2 knowledge/auth tools (`get_fluent_knowledge`, `check_auth_status`).
+- **17 MCP Tools** — 15 ServiceNow SDK CLI command tools (`sdk_info`, `init`, `build`, `deploy`, `transform`, `dependencies`, `download`, `clean`, `pack`, `explain`, `query`, `cicd_fluent_app`, `cicd_fluent_test`, `fluent_exec_script`, `fluent_move_records`) plus 2 knowledge/auth tools (`get_fluent_knowledge`, `check_auth_status`).
 - **76 ServiceNow Metadata Types** — Packaged API specs (`sn-spec://`), authoring instructions (`sn-instruct://`), runnable snippets (`sn-snippet://`), and workflow prompts (`coding_in_fluent`, `create_custom_ui`).
 - **AI Agent Skills** — Built-in skills (`fluent-cli`, `fluent-security-review`, `fluent-general-review`, `fluent-perf-review`, and `fluent-domain-separation-review`) installable as a plugin for Claude Code, Codex, Copilot, and other skill-enabled agents.
 - **Lazy Auto-Authentication** — Resolves and caches an SDK auth profile matching `SN_INSTANCE_URL` on first use.
@@ -62,7 +62,7 @@ Add `@modesty/fluent-mcp` to your MCP client configuration:
 > `npx @servicenow/sdk auth --add <instance-url> --type <basic|oauth> --alias <alias>`
 > `auth --add` makes the new profile your CLI default; run `npx @servicenow/sdk auth --use <previous alias>` afterwards to keep the old one.
 > Since `@servicenow/sdk` 4.14.0, profiles are stored encrypted in `credentials.enc` with only the key in the OS keychain (or in `SN_SDK_ENCRYPTION_KEY` when `SN_SDK_KEY_SOURCE=env`). The first auth lookup migrates existing keychain profiles silently; afterwards, profiles added with an older `now-sdk` are not visible to this server. If `check_auth_status` reports that `credentials.enc` could not be read, verify `SN_SDK_CREDENTIALS_DIR` and the server account’s permissions to read the file and traverse its parent directories. Check whether the store was created with `SN_SDK_KEY_SOURCE=env` and `SN_SDK_ENCRYPTION_KEY` (configure both in your MCP client and restart the server), and ensure the OS keyring is unlocked before resetting. Treat `now-sdk auth --delete all` as a last resort only after confirming your terminal resolves the same store path, because it removes `credentials.enc` in that directory plus the shared OS keyring key and legacy keychain entry. Do not reset for any other store error: a file written by a newer `now-sdk` needs that newer SDK, and a keyring write failure needs the OS keyring unlocked (then restart the server) or a fresh env-backed store with profiles re-added.
-> This server bundles `@servicenow/sdk` 4.14.3, which (like 4.14.2) writes a newly created encryption key (first setup, or after a reset) in a format 4.14.0 cannot read. If another project on the same machine pins `now-sdk` 4.14.0, upgrade it to 4.14.2 or later; otherwise 4.14.0 reports the store unreadable and offers a reset that deletes your saved profiles. With `SN_SDK_KEY_SOURCE=env`, a missing, malformed or wrong key is reported and nothing is reset: set `SN_SDK_ENCRYPTION_KEY` to the original key for an env-backed store. For a store created with the OS keyring, restore `SN_SDK_KEY_SOURCE=keyring`, unlock the original keyring, and restart the MCP server. Generated init and dependencies commands carry the server’s key provider and configured store directory. For the env provider, export the matching key in the terminal that runs the command.
+> This server bundles `@servicenow/sdk` 4.15.0, which (like 4.14.2 and later) writes a newly created encryption key (first setup, or after a reset) in a format 4.14.0 cannot read. If another project on the same machine pins `now-sdk` 4.14.0, upgrade it to 4.14.2 or later; otherwise 4.14.0 reports the store unreadable and offers a reset that deletes your saved profiles. With `SN_SDK_KEY_SOURCE=env`, a missing, malformed or wrong key is reported and nothing is reset: set `SN_SDK_ENCRYPTION_KEY` to the original key for an env-backed store. For a store created with the OS keyring, restore `SN_SDK_KEY_SOURCE=keyring`, unlock the original keyring, and restart the MCP server. Generated init and dependencies commands carry the server’s key provider and configured store directory. For the env provider, export the matching key in the terminal that runs the command.
 > For headless CI/CD pipelines, set `SN_SDK_NODE_ENV=SN_SDK_CI_INSTALL` along with `SN_SDK_INSTANCE_URL` and `SN_SDK_USER`/`SN_SDK_USER_PWD` or `SN_SDK_OAUTH_CLIENT_ID`/`SN_SDK_OAUTH_CLIENT_SECRET`.
 
 ### MCPB Bundle (Optional)
@@ -98,9 +98,9 @@ This repository ships standalone AI agent skills under [`skills/`](./skills) pac
 
 ---
 
-## Available Tools (16)
+## Available Tools (17)
 
-### SDK Command Tools (14)
+### SDK Command Tools (15)
 
 | Tool | Description | Key Parameters |
 |------|-------------|----------------|
@@ -118,6 +118,7 @@ This repository ships standalone AI agent skills under [`skills/`](./skills) pac
 | `cicd_fluent_app` | Install, publish, or rollback an app via the `sn_cicd` API | `workingDirectory`, `action` (`install`\|`publish`\|`rollback`), `scope`\|`appSysId`, `appVersion`, `wait`, `pollTimeout`, `output`, `select` |
 | `cicd_fluent_test` | Run, watch, or fetch results/logs for ATF test suites and tests via `sn_cicd` | `target` (`testsuite`\|`test`), `action` (`run`\|`watch`\|`result`\|`logs`), `testSuiteSysId`\|`testSuiteName`, `testSysId`\|`testName`, `progressId`, `resultId`, `pattern`, `limit`, `wait`, `output`, `select` |
 | `fluent_exec_script` | Run a server-side script on the instance like Scripts - Background (`now-sdk exec`; admin role, destructive — approve every run; a timeout does not stop the script) | `script`\|`file` (a `.js` file inside the project, ≤ 64 KB; run from a private copy and echoed with its SHA-256), `workingDirectory`, `scope`, `reason`, `timeoutMs`, `serverLogs`, `select`, `auth` |
+| `fluent_move_records` | Move existing global-scope instance records into a global-scoped app (`now-sdk move`, SDK v4.15.0+; changes record ownership on the instance, then transforms the claimed records into the project and updates `.claims.json`; reports how many of the requested records moved, and fails when none did; requires `auth` or `SN_INSTANCE_URL`) | `sysIds` (comma-separated), `workingDirectory`, `timeoutSeconds`, `connectTimeoutSeconds`, `auth`, `debug` |
 
 ### Knowledge & Authentication Tools (2)
 
@@ -160,7 +161,7 @@ npm ci                        # Install dependencies
 npm run build                 # Build production bundle to dist/
 npm run dev                   # Build development bundle and start server
 npm test                      # Run full test suite (node:test)
-npm run lint                  # Lint TypeScript sources
+npm run lint                  # Lint TypeScript sources and scripts/
 npm run typecheck             # Type-check src/ and test/ (npm run typecheck:test)
 npm run validate:specs        # Validate res/spec/*.md against SDK types
 npm run validate:instructs    # Validate res/instruct/*.md against SDK explain corpus

@@ -320,29 +320,33 @@ export class InitCommand extends BaseCLICommand {
       : note;
   }
 
-  async execute(args: Record<string, unknown>): Promise<CommandResult> {
+  /** The intent must be known, and the instance waits only reach the connector of an instance conversion. */
+  protected validateArgs(args: Record<string, unknown>): void {
+    super.validateArgs(args);
+
+    const intent = determineIntent(args);
+    if (!intent) {
+      throw new Error(
+        "Cannot determine intent for init_fluent_app. Set intent to 'creation' and supply " +
+        `${REQUIRED_CREATION_ARGS.join(', ')}; or set intent to 'conversion' and supply 'from' ` +
+        '(an instance sys_id or the absolute path of a local scoped application directory).'
+      );
+    }
+
+    const misplacedWait = INSTANCE_WAIT_ARGUMENTS.find((name) => typeof args[name] === 'number');
+    if (misplacedWait &&
+        !(intent === 'conversion' && typeof args.from === 'string' && isSysId(args.from))) {
+      throw new Error(
+        `Argument '${misplacedWait}' applies only to conversion from an instance (from is a sys_id). ` +
+        'Creation and local conversion do not download from an instance.'
+      );
+    }
+  }
+
+  protected async run(args: Record<string, unknown>): Promise<CommandResult> {
     try {
-      this.validateArgs(args);
-
-      const intent = determineIntent(args);
-      if (!intent) {
-        return CommandResultFactory.error(
-          "Cannot determine intent for init_fluent_app. Set intent to 'creation' and supply " +
-          `${REQUIRED_CREATION_ARGS.join(', ')}; or set intent to 'conversion' and supply 'from' ` +
-          '(an instance sys_id or the absolute path of a local scoped application directory).'
-        );
-      }
-
-      // The instance waits only reach the connector of an instance conversion.
-      const misplacedWait = INSTANCE_WAIT_ARGUMENTS.find((name) => typeof args[name] === 'number');
-      if (misplacedWait &&
-          !(intent === 'conversion' && typeof args.from === 'string' && isSysId(args.from))) {
-        return CommandResultFactory.error(
-          `Argument '${misplacedWait}' applies only to conversion from an instance (from is a sys_id). ` +
-          'Creation and local conversion do not download from an instance.'
-        );
-      }
-
+      // validateArgs has rejected a call whose intent cannot be determined.
+      const intent = determineIntent(args) as InitIntent;
       const initData = intent === 'conversion' ? resolveConversionData(args) : resolveCreationData(args);
 
       // Build SDK args (including any awaited lazy auth) before checking/creating

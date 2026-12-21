@@ -1,4 +1,4 @@
-import { CommandArgument, CommandResult, CommandResultFactory } from '../../utils/types.js';
+import { CommandArgument, CommandResult } from '../../utils/types.js';
 import { BaseCLICommand, DEBUG_ARGUMENT } from './baseCommand.js';
 import { assertNotOption } from './cliArgv.js';
 
@@ -91,43 +91,38 @@ export class ExplainCommand extends BaseCLICommand {
   protected validateArgs(args: Record<string, unknown>): void {
     super.validateArgs(args);
     if (typeof args.range === 'string') assertValidRange(args.range);
-  }
-
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
-    this.validateArgs(args);
 
     if (!args.list && !args.topic) {
-      return CommandResultFactory.error(
-        "Provide a topic (e.g., topic: 'BusinessRule'), or set list: true to enumerate available topics."
-      );
+      throw new Error("Provide a topic (e.g., topic: 'BusinessRule'), or set list: true to enumerate available topics.");
     }
     // Without a topic there is nothing to rank, and the CLI silently ignores --range.
     if (typeof args.range === 'string' && !args.topic) {
-      return CommandResultFactory.error("Argument 'range' requires a topic: it pages through the ranked matches for that topic.");
+      throw new Error("Argument 'range' requires a topic: it pages through the ranked matches for that topic.");
     }
     // SDK v4.14.2 limits fuzzy search hits BEFORE removing strong matches in `--list <topic>`
     // mode and then slices the remainder, so adjacent pages silently drop topics. Disallow
     // combining `range` with `list=true` until the SDK fixes list-mode pagination.
     if (typeof args.range === 'string' && args.list) {
-      return CommandResultFactory.error(
+      throw new Error(
         "Argument 'range' cannot be used with list=true: the bundled SDK's list mode does not paginate ranked matches cleanly. " +
         'Omit range to get a filtered topic list (up to 25 closest topics), and use range only without list when a topic lookup returns numbered "closest topics by relevance" results.'
       );
     }
+    if (args.topic) assertNotOption(String(args.topic), 'topic');
+  }
 
-    const positionals = args.topic ? [assertNotOption(String(args.topic), 'topic')] : [];
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     // `now-sdk explain` self-resolves its documentation; runBundledSdk uses the
     // installed package directory as a neutral cwd so no project is needed.
     return this.runBundledSdk(args, {
       subcommand: 'explain',
-      positionals,
+      positionals: args.topic ? [String(args.topic)] : [],
       flags: {
         format: '--format',
         list: { flag: '--list' },
         peek: { flag: '--peek' },
         range: '--range',
       },
-      signal,
-    });
+    }, signal);
   }
 }

@@ -15,6 +15,9 @@ Test({
   // (IDE syntax highlighting); an inline template literal is used here for a self-contained example.
   atf.uiTestScript.runTest({
     $id: Now.ID['atf-ui-test-script_0001_step1'], // id the test step
+    // The whole step shares one budget (default 30 s); raise it deliberately. Duration() is a global helper (no import),
+    // written to sys_atf_step.timeout since SDK v4.15.0 (earlier builds dropped it silently).
+    timeout: Duration({ seconds: 120 }),
     script: `
       await sn_atf.navigate('/now/my-app/home')
 

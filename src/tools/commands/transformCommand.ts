@@ -1,17 +1,8 @@
 import { CommandArgument, CommandResult } from '../../utils/types.js';
 import { AUTH_ARGUMENT, SessionAwareCLICommand, WORKING_DIRECTORY_ARGUMENT } from './sessionAwareCommand.js';
 import { DEBUG_ARGUMENT } from './baseCommand.js';
-import {
-  CONNECT_TIMEOUT_ARGUMENT,
-  RESPONSE_TIMEOUT_ARGUMENT,
-  runnerTimeoutForResponseTimeout,
-} from './responseTimeout.js';
-
-/**
- * Whether an argument will reach argv. Mirrors the flag map in
- * `executeSdkCommand`, which drops `undefined`, `null`, and `''`.
- */
-const isSupplied = (value: unknown): boolean => value !== undefined && value !== null && value !== '';
+import { isSupplied } from './cliArgv.js';
+import { CONNECT_TIMEOUT_ARGUMENT, RESPONSE_TIMEOUT_ARGUMENT } from './responseTimeout.js';
 
 /**
  * The instance waits (`--timeout`, `--connect-timeout`). They size the CLI's
@@ -136,11 +127,7 @@ export class TransformCommand extends SessionAwareCLICommand {
     }
   }
 
-  protected resolveTimeoutMs(args: Record<string, unknown>): number {
-    return runnerTimeoutForResponseTimeout(this.timeoutMs, args.timeoutSeconds, args.connectTimeoutSeconds);
-  }
-
-  async execute(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
+  protected async run(args: Record<string, unknown>, signal?: AbortSignal): Promise<CommandResult> {
     // A from transform is offline, so auth is left unmapped: that keeps lazy
     // auth discovery from running, and validateArgs has already rejected an
     // explicit alias the CLI would refuse. Every other mode needs a credential —
@@ -148,16 +135,19 @@ export class TransformCommand extends SessionAwareCLICommand {
     // the CLI's credential provider because only --from marks a run offline.
     const offline = isSupplied(args.from);
 
-    return this.executeSdkCommand('transform', args, {
-      from: '--from',
-      directory: '--directory',
-      ...(!offline && { auth: '--auth' }),
-      table: '--table',
-      id: '--id',
-      force: { flag: '--force' },
-      format: { flag: '--format', negatable: true },
-      timeoutSeconds: '--timeout',
-      connectTimeoutSeconds: '--connect-timeout',
-    }, [], signal);
+    return this.executeSdkCommand(args, {
+      subcommand: 'transform',
+      flags: {
+        from: '--from',
+        directory: '--directory',
+        ...(!offline && { auth: '--auth' }),
+        table: '--table',
+        id: '--id',
+        force: { flag: '--force' },
+        format: { flag: '--format', negatable: true },
+        timeoutSeconds: '--timeout',
+        connectTimeoutSeconds: '--connect-timeout',
+      },
+    }, signal);
   }
 }
